@@ -1,4 +1,4 @@
-import { DollarSign, LayoutGrid, Package, ClipboardList, KeyRound } from 'lucide-react'
+import { DollarSign, LayoutGrid, Package, ClipboardList, KeyRound, Printer } from 'lucide-react'
 
 // Configuracion de la barra de navegacion inferior (BottomNav).
 // Cada item: { ruta, label, icono, roles }
@@ -16,6 +16,7 @@ export const NAV_ITEMS = [
   { ruta: 'stock',     label: 'Stock',     icono: Package,       roles: ['dueno'] },
   { ruta: 'resumen',   label: 'Resumen',   icono: ClipboardList, roles: ['dueno', 'mozo'] },
   { ruta: 'codigo',    label: 'Código de acceso', icono: KeyRound, roles: ['dueno'] },
+  { ruta: 'impresion', label: 'Puesto de impresión', icono: Printer, roles: ['dueno'] },
 ]
 
 export const COLOR_ACTIVO = '#1a73e8'

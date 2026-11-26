@@ -21,6 +21,7 @@ const Stock = lazy(() => import('./components/Stock.jsx'))
 const Resumen = lazy(() => import('./components/Resumen.jsx'))
 const Dashboard = lazy(() => import('./components/Dashboard.jsx'))
 const CodigoAcceso = lazy(() => import('./components/CodigoAcceso.jsx'))
+const PuestoImpresion = lazy(() => import('./components/PuestoImpresion.jsx'))
 
 const LS_RESTAURANTE = 'bar_sistema_restaurante_id'
 
@@ -175,6 +176,7 @@ function App() {
       import('./components/Stock.jsx')
       import('./components/Resumen.jsx')
       import('./components/CodigoAcceso.jsx')
+      import('./components/PuestoImpresion.jsx')
     } else if (rol === 'mozo') {
       // Mozo solo ve "Resumen" entre las pantallas con carga diferida
       // (bottomNavConfig.js): las otras tres son exclusivas de dueño.
@@ -340,7 +342,7 @@ function App() {
         />
       )}
 
-      {(pantalla === 'stock' || pantalla === 'resumen' || pantalla === 'dashboard' || pantalla === 'codigo') && (
+      {(pantalla === 'stock' || pantalla === 'resumen' || pantalla === 'dashboard' || pantalla === 'codigo' || pantalla === 'impresion') && (
         <Suspense fallback={<div style={{ padding: '20px', color: '#1a1a1a' }}><p>Cargando...</p></div>}>
           {pantalla === 'stock' && (
             <Stock refrescarStock={refrescarStock} />
@@ -355,7 +357,14 @@ function App() {
           )}
 
           {pantalla === 'codigo' && (
-            <CodigoAcceso restauranteId={restauranteId} />
+            <CodigoAcceso
+              restauranteId={restauranteId}
+              onAbrirPuestoImpresion={() => setPantalla('impresion')}
+            />
+          )}
+
+          {pantalla === 'impresion' && (
+            <PuestoImpresion nombreRestaurante={nombreRestaurante} />
           )}
         </Suspense>
       )}

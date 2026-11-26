@@ -6,7 +6,7 @@ import { leerCache, escribirCache } from '../cacheMemoria.js'
 // restaurante. Los mozos lo usan una unica vez en su dispositivo para
 // vincularse (LoginMozo.jsx). Sin esta pantalla, un restaurante nuevo no
 // tiene forma de dar de alta a sus mozos.
-function CodigoAcceso({ restauranteId }) {
+function CodigoAcceso({ restauranteId, onAbrirPuestoImpresion }) {
   const codigoCacheado = leerCache(restauranteId, 'codigo', null)
   const [codigo, setCodigo] = useState(codigoCacheado ?? null)
   // Si ya habia un codigo en cache arrancamos sin el "Cargando...": se
@@ -170,6 +170,31 @@ function CodigoAcceso({ restauranteId }) {
         <p style={{ color: '#c0392b', fontSize: '14px', marginTop: '16px', maxWidth: '420px' }}>
           {error}
         </p>
+      )}
+
+      {onAbrirPuestoImpresion && (
+        <div style={{
+          maxWidth: '420px',
+          marginTop: '32px',
+          paddingTop: '20px',
+          borderTop: '1px solid #e0e0e0'
+        }}>
+          <button
+            onClick={onAbrirPuestoImpresion}
+            style={{
+              backgroundColor: '#f4f4f5',
+              color: '#1a1a1a',
+              border: '1px solid #e0e0e0',
+              borderRadius: '10px',
+              minHeight: '44px',
+              padding: '12px 18px',
+              fontSize: '15px',
+              cursor: 'pointer'
+            }}
+          >
+            Ir a Puesto de impresión
+          </button>
+        </div>
       )}
     </div>
   )
