@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, memo } from 'react'
+import { Pencil, Trash2 } from 'lucide-react'
 import { getAll, agregar, actualizar, eliminar } from '../db/database.js'
 import { formatearPrecio } from '../formatoMoneda.js'
 
@@ -13,18 +14,21 @@ function colorStock(producto) {
 // siga siendo el mismo objeto (cargarProductos solo cambia cuando de verdad
 // hay un alta/edicion/baja, no en cada tecla) y el handler sea estable, esta
 // fila se saltea ese re-render. Mismo JSX/estilos que antes.
+// Fila en una sola linea, sin wrap: el bloque de info (izquierda) absorbe
+// todo el ancho sobrante y puede partir el nombre en varios renglones si es
+// largo (minWidth:0 es lo que permite que un flex item se achique por debajo
+// de su ancho de contenido); el bloque de acciones (derecha) no se achica
+// nunca (flexShrink:0) y siempre queda en una sola linea.
 const FilaProducto = memo(function FilaProducto({ producto, onEditar, onEliminar }) {
   return (
     <div style={{
       borderBottom: '1px solid #e0e0e0',
       padding: '14px 4px',
       display: 'flex',
-      justifyContent: 'space-between',
       alignItems: 'center',
-      flexWrap: 'wrap',
       gap: '10px'
     }}>
-      <div>
+      <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 'bold', fontSize: '16px' }}>{producto.nombre}</div>
         <div style={{ fontSize: '13px', color: '#666', marginTop: '2px' }}>
           {formatearPrecio(producto.precio)}
@@ -32,56 +36,58 @@ const FilaProducto = memo(function FilaProducto({ producto, onEditar, onEliminar
         <div style={{ fontSize: '12px', color: '#666' }}>
           Stock mínimo: {producto.stockMinimo || 0}
         </div>
-        {producto.categoria && (
-          <div style={{ fontSize: '12px', color: '#999' }}>{producto.categoria}</div>
-        )}
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
         <span style={{
           backgroundColor: colorStock(producto),
           color: 'white',
-          borderRadius: '20px',
-          padding: '4px 12px',
-          fontSize: '13px',
-          fontWeight: 'bold'
+          borderRadius: '999px',
+          padding: '4px 8px',
+          fontSize: '12px',
+          fontWeight: 'bold',
+          whiteSpace: 'nowrap'
         }}>
-          {producto.stock} unid.
+          {producto.stock} <span className="stock-unidad">unid.</span>
         </span>
         <button
           onClick={() => onEditar(producto)}
+          aria-label="Editar"
           style={{
-            background: 'none',
-            border: 'none',
-            color: '#666',
+            width: '40px',
+            height: '40px',
+            flexShrink: 0,
+            background: 'transparent',
+            border: '1px solid #ccc',
             borderRadius: '8px',
-            minHeight: '44px',
-            padding: '0 10px',
+            color: '#666',
+            padding: 0,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            cursor: 'pointer',
-            fontSize: '13px'
+            cursor: 'pointer'
           }}
         >
-          Editar
+          <Pencil size={18} />
         </button>
         <button
           onClick={() => onEliminar(producto)}
+          aria-label="Eliminar"
           style={{
-            background: '#c0392b',
-            border: 'none',
-            color: 'white',
+            width: '40px',
+            height: '40px',
+            flexShrink: 0,
+            background: 'transparent',
+            border: '1px solid #e0a9a2',
             borderRadius: '8px',
-            minHeight: '44px',
-            padding: '0 14px',
+            color: '#c0392b',
+            padding: 0,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            cursor: 'pointer',
-            fontSize: '13px'
+            cursor: 'pointer'
           }}
         >
-          Eliminar
+          <Trash2 size={18} />
         </button>
       </div>
     </div>
@@ -349,6 +355,10 @@ function Stock({ refrescarStock }) {
       padding: '16px',
       paddingBottom: 'calc(80px + env(safe-area-inset-bottom))'
     }}>
+      {/* El "unid." del badge de stock se oculta en anchos chicos (360-390px)
+          para que el badge no empuje los botones de Editar/Eliminar a una
+          segunda linea; el numero de stock siempre queda visible. */}
+      <style>{`@media (max-width: 400px) { .stock-unidad { display: none; } }`}</style>
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: '20px', gap: '12px' }}>
         <h2 style={{ margin: 0 }}>Stock</h2>
         <button

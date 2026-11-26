@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, memo } from 'react'
+import { Trash2 } from 'lucide-react'
 import { getAll, getEntreFechas, agregar, eliminar, getRestauranteId } from '../db/database.js'
 import { leerCache, escribirCache } from '../cacheMemoria.js'
 import { formatearPrecio } from '../formatoMoneda.js'
@@ -69,17 +70,23 @@ const FilaGasto = memo(function FilaGasto({ gasto, onEliminar }) {
         </span>
         <button
           onClick={() => onEliminar(gasto)}
+          aria-label="Eliminar"
           style={{
-            background: '#c0392b',
-            border: 'none',
-            color: 'white',
-            borderRadius: '6px',
-            padding: '6px 12px',
-            cursor: 'pointer',
-            fontSize: '13px'
+            width: '40px',
+            height: '40px',
+            flexShrink: 0,
+            background: 'transparent',
+            border: '1px solid #e0a9a2',
+            borderRadius: '8px',
+            color: '#c0392b',
+            padding: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer'
           }}
         >
-          Eliminar
+          <Trash2 size={18} />
         </button>
       </div>
     </div>
