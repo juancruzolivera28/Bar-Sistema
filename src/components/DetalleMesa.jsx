@@ -285,23 +285,38 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     // del lado del servidor. Ver supabase/cerrar_cuenta_rpc.sql.
     if (cerrando) return
     setCerrando(true)
+
+    // Solo la llamada a la RPC va en este try/catch. Los pasos de DESPUES de
+    // un cierre exitoso (toast, cerrar el modal, onActualizarMesa, onVolver)
+    // quedan fuera a proposito: onVolver dispara handleVolver en App.jsx, que
+    // puede fallar si Mesas/MesasGenerico no esta montado en ese momento (ver
+    // App.jsx). Si ese fallo de interfaz cayera dentro de este catch, se
+    // mostraria "no se pudo cerrar la cuenta" aunque la RPC ya haya tenido
+    // exito -- exactamente el bug que esto arregla.
+    let errorCierre
     try {
       const { error } = await supabase.rpc('cerrar_cuenta', {
         p_mesa_id: mesa.id,
         p_restaurante_id: getRestauranteId(),
         p_metodo_pago: pagos
       })
-      if (error) throw error
-      onToast(`Mesa ${mesa.numero || mesa.nombre} cerrada correctamente`)
-      setMostrarModalPago(false)
-      onActualizarMesa()
-      onVolver()
+      errorCierre = error
     } catch (err) {
+      errorCierre = err
+    }
+
+    if (errorCierre) {
       // La transaccion se revirtio entera: no queda nada a medias. Reactivamos
       // los botones y dejamos el modal abierto para reintentar.
-      onToast(`No se pudo cerrar la cuenta.${err?.message ? ` (${err.message})` : ''} Volvé a intentar.`, 'error')
+      onToast(`No se pudo cerrar la cuenta.${errorCierre?.message ? ` (${errorCierre.message})` : ''} Volvé a intentar.`, 'error')
       setCerrando(false)
+      return
     }
+
+    onToast(`Mesa ${mesa.numero || mesa.nombre} cerrada correctamente`)
+    setMostrarModalPago(false)
+    onActualizarMesa()
+    onVolver()
   }
 
   // Categorias deducidas de productos (no hardcodeadas): en el orden en que

@@ -60,9 +60,10 @@ function App() {
   const mesasRef = useRef(null)
 
   function refrescarTodo() {
-    if (mesasRef.current) {
-      mesasRef.current.recargar()
-    }
+    // Optional chaining: Mesas/MesasGenerico puede no estar montado (pantalla
+    // !== 'mesas', por ejemplo con DetalleMesa abierto) cuando esto se dispara
+    // desde el intervalo de 15s, Realtime o un evento online/visibilitychange.
+    mesasRef.current?.recargar?.()
     setRefrescarStock(r => r + 1)
     setRefrescarGlobal(r => r + 1)
   }
@@ -110,6 +111,13 @@ function App() {
           setNombreRestaurante(data.nombre)
           setNecesitaCrearRestaurante(false)
           setRol('dueno')
+          // OJO: esto corre de nuevo ante CUALQUIER evento de
+          // onAuthStateChange (incluido el refresh automatico del token de
+          // Supabase, que pasa solo en segundo plano cada cierto tiempo), no
+          // solo al loguearse. Si el dueño tiene una mesa abierta
+          // (mesaSeleccionada) en ese momento, esto fuerza pantalla a
+          // 'dashboard' y desmonta Mesas/MesasGenerico sin que el dueño haga
+          // nada: por eso mesasRef.current puede ser null en handleVolver.
           setPantalla('dashboard')
         } else {
           // Registrado pero sin restaurante: Login muestra el paso "crear restaurante".
@@ -224,7 +232,11 @@ function App() {
 
   function handleVolver() {
     setMesaSeleccionada(null)
-    mesasRef.current.recargar()
+    // Optional chaining: si pantalla cambio mientras DetalleMesa estaba
+    // abierto (ver el comentario sobre setPantalla('dashboard') en
+    // aplicarSesion, mas arriba), Mesas/MesasGenerico ya esta desmontado y
+    // mesasRef.current es null.
+    mesasRef.current?.recargar?.()
   }
 
   async function salir() {
