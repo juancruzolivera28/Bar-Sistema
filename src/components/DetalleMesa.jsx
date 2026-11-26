@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback, memo } from 'react'
 import { getAll, getByIndex, agregar, actualizar, eliminar, getRestauranteId } from '../db/database.js'
 import { formatearPrecio } from '../formatoMoneda.js'
 import { supabase } from '../db/supabaseClient.js'
@@ -9,6 +9,85 @@ import { iniciarSyncMesa } from '../sync.js'
 // string temporal (ver agregarProducto) hasta que cargarPedidos() la reemplaza
 // por la fila real. No se puede mandar ese id a Supabase.
 const esOptimista = (id) => typeof id === 'string' && id.startsWith('optimista-')
+
+// Extraidos a nivel de modulo (no dentro de DetalleMesa) y envueltos en memo
+// para que no se vuelvan a crear ni a re-renderizar en cada render de
+// DetalleMesa: mientras `producto`/`pedido` sigan siendo el mismo objeto (ver
+// mas abajo por que lo son casi siempre) y el handler sea estable, React se
+// salta por completo el re-render de esta tarjeta/fila. Mismo JSX y mismos
+// estilos que antes, sin cambios visuales.
+const TarjetaProducto = memo(function TarjetaProducto({ producto, onAgregar }) {
+  return (
+    <button
+      onClick={() => onAgregar(producto)}
+      style={{
+        backgroundColor: producto.stock > 0 ? '#1a73e8' : '#e0e0e0',
+        color: producto.stock > 0 ? 'white' : '#999',
+        border: 'none',
+        borderRadius: '10px',
+        padding: '14px 10px',
+        fontSize: '14px',
+        cursor: producto.stock > 0 ? 'pointer' : 'not-allowed',
+        textAlign: 'left'
+      }}
+    >
+      <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>{producto.nombre}</div>
+      <div style={{ fontSize: '12px', opacity: 0.8 }}>{formatearPrecio(producto.precio)}</div>
+      <div style={{ fontSize: '11px', opacity: 0.6 }}>Stock: {producto.stock}</div>
+    </button>
+  )
+})
+
+const FilaPedido = memo(function FilaPedido({ pedido, onQuitar }) {
+  // Mientras la fila sea optimista (id temporal) no se puede operar contra la
+  // base: deshabilitamos "-" hasta que cargarPedidos() la reemplace por la
+  // fila real. Se rehabilita solo.
+  const filaOptimista = esOptimista(pedido.id)
+  return (
+    <div style={{
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      backgroundColor: '#f4f4f5',
+      border: '1px solid #e0e0e0',
+      borderRadius: '10px',
+      padding: '12px 16px'
+    }}>
+      <div>
+        <div style={{ fontWeight: 'bold' }}>{pedido.nombre}</div>
+        <div style={{ fontSize: '13px', color: '#666' }}>
+          {formatearPrecio(pedido.precio)} × {pedido.cantidad}
+        </div>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <span style={{ fontWeight: 'bold' }}>
+          {formatearPrecio((pedido.precio || 0) * pedido.cantidad)}
+        </span>
+        <button
+          onClick={() => onQuitar(pedido)}
+          disabled={filaOptimista}
+          aria-label={`Quitar ${pedido.nombre}`}
+          style={{
+            background: '#c0392b',
+            border: 'none',
+            color: 'white',
+            borderRadius: '8px',
+            width: '44px',
+            height: '44px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: '18px',
+            cursor: filaOptimista ? 'not-allowed' : 'pointer',
+            opacity: filaOptimista ? 0.5 : 1
+          }}
+        >
+          −
+        </button>
+      </div>
+    </div>
+  )
+})
 
 function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
   const [pedidos, setPedidos] = useState([])
@@ -185,6 +264,21 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     }
   }
 
+  // Handlers estables para TarjetaProducto/FilaPedido: el ref siempre apunta
+  // a la version mas nueva de agregarProducto/quitarProducto (se reasigna en
+  // cada render, sin array de dependencias que mantener), y el callback que
+  // de verdad se pasa como prop tiene identidad fija para siempre. Asi
+  // React.memo puede saltearse el re-render de las tarjetas/filas sin que
+  // agregarProducto/quitarProducto cambien en absoluto ni corran con un
+  // closure viejo.
+  const agregarProductoRef = useRef(agregarProducto)
+  agregarProductoRef.current = agregarProducto
+  const manejarClickAgregar = useCallback((producto) => agregarProductoRef.current(producto), [])
+
+  const quitarProductoRef = useRef(quitarProducto)
+  quitarProductoRef.current = quitarProducto
+  const manejarClickQuitar = useCallback((pedido) => quitarProductoRef.current(pedido), [])
+
   async function confirmarPago(pagos) {
     // Todo el cierre (historial + descuento de stock + borrado de pedidos +
     // liberar la mesa) lo hace la RPC cerrar_cuenta en UNA transaccion atomica
@@ -344,24 +438,7 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
         marginBottom: '24px'
       }}>
         {productosFiltrados.map(producto => (
-          <button
-            key={producto.id}
-            onClick={() => agregarProducto(producto)}
-            style={{
-              backgroundColor: producto.stock > 0 ? '#1a73e8' : '#e0e0e0',
-              color: producto.stock > 0 ? 'white' : '#999',
-              border: 'none',
-              borderRadius: '10px',
-              padding: '14px 10px',
-              fontSize: '14px',
-              cursor: producto.stock > 0 ? 'pointer' : 'not-allowed',
-              textAlign: 'left'
-            }}
-          >
-            <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>{producto.nombre}</div>
-            <div style={{ fontSize: '12px', opacity: 0.8 }}>{formatearPrecio(producto.precio)}</div>
-            <div style={{ fontSize: '11px', opacity: 0.6 }}>Stock: {producto.stock}</div>
-          </button>
+          <TarjetaProducto key={producto.id} producto={producto} onAgregar={manejarClickAgregar} />
         ))}
       </div>
 
@@ -370,56 +447,9 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
         <p style={{ color: '#888' }}>Sin productos todavía.</p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '24px' }}>
-          {pedidos.map(pedido => {
-            // Mientras la fila sea optimista (id temporal) no se puede operar
-            // contra la base: deshabilitamos "-" hasta que cargarPedidos() la
-            // reemplace por la fila real. Se rehabilita solo.
-            const filaOptimista = esOptimista(pedido.id)
-            return (
-              <div key={pedido.id} style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                backgroundColor: '#f4f4f5',
-                border: '1px solid #e0e0e0',
-                borderRadius: '10px',
-                padding: '12px 16px'
-              }}>
-                <div>
-                  <div style={{ fontWeight: 'bold' }}>{pedido.nombre}</div>
-                  <div style={{ fontSize: '13px', color: '#666' }}>
-                    {formatearPrecio(pedido.precio)} × {pedido.cantidad}
-                  </div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <span style={{ fontWeight: 'bold' }}>
-                    {formatearPrecio((pedido.precio || 0) * pedido.cantidad)}
-                  </span>
-                  <button
-                    onClick={() => quitarProducto(pedido)}
-                    disabled={filaOptimista}
-                    aria-label={`Quitar ${pedido.nombre}`}
-                    style={{
-                      background: '#c0392b',
-                      border: 'none',
-                      color: 'white',
-                      borderRadius: '8px',
-                      width: '44px',
-                      height: '44px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '18px',
-                      cursor: filaOptimista ? 'not-allowed' : 'pointer',
-                      opacity: filaOptimista ? 0.5 : 1
-                    }}
-                  >
-                    −
-                  </button>
-                </div>
-              </div>
-            )
-          })}
+          {pedidos.map(pedido => (
+            <FilaPedido key={pedido.id} pedido={pedido} onQuitar={manejarClickQuitar} />
+          ))}
         </div>
       )}
 
