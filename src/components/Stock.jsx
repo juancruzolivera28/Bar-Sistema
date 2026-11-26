@@ -9,8 +9,13 @@ function Stock({ refrescarStock }) {
     nombre: '',
     precio: '',
     stock: '',
-    stockMinimo: ''
+    stockMinimo: '',
+    categoria: ''
   })
+  // Select de categoria: si el usuario elige "escribir una nueva", se oculta
+  // el select y se usa este input en su lugar como valor final de categoria.
+  const [escribiendoNuevaCategoria, setEscribiendoNuevaCategoria] = useState(false)
+  const [categoriaNuevaTexto, setCategoriaNuevaTexto] = useState('')
 
   useEffect(() => {
     cargarProductos()
@@ -29,20 +34,31 @@ function Stock({ refrescarStock }) {
       nombre: producto.nombre,
       precio: producto.precio.toString(),
       stock: producto.stock.toString(),
-      stockMinimo: (producto.stockMinimo || 0).toString()
+      stockMinimo: (producto.stockMinimo || 0).toString(),
+      categoria: producto.categoria || ''
     })
+    setEscribiendoNuevaCategoria(false)
+    setCategoriaNuevaTexto('')
   }
 
   function abrirNuevo() {
     setNuevoProducto(true)
     setEditando(null)
-    setForm({ nombre: '', precio: '', stock: '', stockMinimo: '' })
+    setForm({ nombre: '', precio: '', stock: '', stockMinimo: '', categoria: '' })
+    setEscribiendoNuevaCategoria(false)
+    setCategoriaNuevaTexto('')
   }
 
   function cancelar() {
     setEditando(null)
     setNuevoProducto(false)
-    setForm({ nombre: '', precio: '', stock: '', stockMinimo: '' })
+    setForm({ nombre: '', precio: '', stock: '', stockMinimo: '', categoria: '' })
+    setEscribiendoNuevaCategoria(false)
+    setCategoriaNuevaTexto('')
+  }
+
+  function categoriaFinal() {
+    return (escribiendoNuevaCategoria ? categoriaNuevaTexto : form.categoria).trim() || null
   }
 
   async function guardarEdicion() {
@@ -56,7 +72,8 @@ function Stock({ refrescarStock }) {
       nombre: form.nombre,
       precio: parseFloat(form.precio),
       stock: parseInt(form.stock),
-      stockMinimo: parseInt(form.stockMinimo) || 0
+      stockMinimo: parseInt(form.stockMinimo) || 0,
+      categoria: categoriaFinal()
     }
     await actualizar('productos', productoActualizado)
     cancelar()
@@ -72,7 +89,8 @@ function Stock({ refrescarStock }) {
       nombre: form.nombre,
       precio: parseFloat(form.precio),
       stock: parseInt(form.stock),
-      stockMinimo: parseInt(form.stockMinimo) || 0
+      stockMinimo: parseInt(form.stockMinimo) || 0,
+      categoria: categoriaFinal()
     }
     await agregar('productos', productoNuevo)
     cancelar()
@@ -93,6 +111,107 @@ function Stock({ refrescarStock }) {
   }
 
   const productosBajoStock = productos.filter(p => p.stockMinimo && p.stock <= p.stockMinimo)
+
+  // Categorias existentes para el select del formulario y para agrupar la
+  // lista: se deducen de los productos (no hardcodeadas), en el orden en que
+  // aparece cada una por primera vez en la lista ya ordenada por nombre.
+  // Los productos sin categoria van en un grupo "Sin categoría" al final; si
+  // ningun producto tiene categoria, no hay grupos (lista plana, como hoy).
+  const categoriasExistentes = []
+  const productosPorCategoria = new Map()
+  const productosSinCategoria = []
+  for (const p of productos) {
+    const cat = (p.categoria || '').trim()
+    if (!cat) {
+      productosSinCategoria.push(p)
+      continue
+    }
+    if (!productosPorCategoria.has(cat)) {
+      categoriasExistentes.push(cat)
+      productosPorCategoria.set(cat, [])
+    }
+    productosPorCategoria.get(cat).push(p)
+  }
+  const hayCategorias = categoriasExistentes.length > 0
+
+  function renderFila(producto) {
+    return (
+      <div key={producto.id}>
+        {editando === producto.id ? formulario : (
+          <div style={{
+            borderBottom: '1px solid #e0e0e0',
+            padding: '14px 4px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '10px'
+          }}>
+            <div>
+              <div style={{ fontWeight: 'bold', fontSize: '16px' }}>{producto.nombre}</div>
+              <div style={{ fontSize: '13px', color: '#666', marginTop: '2px' }}>
+                ${producto.precio.toLocaleString()}
+              </div>
+              <div style={{ fontSize: '12px', color: '#666' }}>
+                Stock mínimo: {producto.stockMinimo || 0}
+              </div>
+              {producto.categoria && (
+                <div style={{ fontSize: '12px', color: '#999' }}>{producto.categoria}</div>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <span style={{
+                backgroundColor: colorStock(producto),
+                color: 'white',
+                borderRadius: '20px',
+                padding: '4px 12px',
+                fontSize: '13px',
+                fontWeight: 'bold'
+              }}>
+                {producto.stock} unid.
+              </span>
+              <button
+                onClick={() => abrirEdicion(producto)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#666',
+                  borderRadius: '8px',
+                  minHeight: '44px',
+                  padding: '0 10px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  fontSize: '13px'
+                }}
+              >
+                Editar
+              </button>
+              <button
+                onClick={() => eliminarProducto(producto)}
+                style={{
+                  background: '#c0392b',
+                  border: 'none',
+                  color: 'white',
+                  borderRadius: '8px',
+                  minHeight: '44px',
+                  padding: '0 14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  fontSize: '13px'
+                }}
+              >
+                Eliminar
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
 
   const formulario = (
     <div style={{
@@ -132,6 +251,34 @@ function Stock({ refrescarStock }) {
         onChange={(e) => setForm({ ...form, stockMinimo: e.target.value })}
         style={estiloInput}
       />
+      <select
+        value={escribiendoNuevaCategoria ? '__nueva__' : form.categoria}
+        onChange={(e) => {
+          const valor = e.target.value
+          if (valor === '__nueva__') {
+            setEscribiendoNuevaCategoria(true)
+            setCategoriaNuevaTexto('')
+          } else {
+            setEscribiendoNuevaCategoria(false)
+            setForm({ ...form, categoria: valor })
+          }
+        }}
+        style={estiloInput}
+      >
+        <option value="">Sin categoría</option>
+        {categoriasExistentes.map(cat => (
+          <option key={cat} value={cat}>{cat}</option>
+        ))}
+        <option value="__nueva__">+ Nueva categoría...</option>
+      </select>
+      {escribiendoNuevaCategoria && (
+        <input
+          placeholder="Nombre de la nueva categoría"
+          value={categoriaNuevaTexto}
+          onChange={(e) => setCategoriaNuevaTexto(e.target.value)}
+          style={estiloInput}
+        />
+      )}
       <div style={{ display: 'flex', gap: '10px' }}>
         <button
           onClick={nuevoProducto ? guardarNuevo : guardarEdicion}
@@ -213,79 +360,24 @@ function Stock({ refrescarStock }) {
       {nuevoProducto && formulario}
 
       <div style={{ display: 'flex', flexDirection: 'column' }}>
-        {productos.map((producto) => (
-          <div key={producto.id}>
-            {editando === producto.id ? formulario : (
-              <div style={{
-                borderBottom: '1px solid #e0e0e0',
-                padding: '14px 4px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '10px'
-              }}>
-                <div>
-                  <div style={{ fontWeight: 'bold', fontSize: '16px' }}>{producto.nombre}</div>
-                  <div style={{ fontSize: '13px', color: '#666', marginTop: '2px' }}>
-                    ${producto.precio.toLocaleString()}
-                  </div>
-                  <div style={{ fontSize: '12px', color: '#666' }}>
-                    Stock mínimo: {producto.stockMinimo || 0}
-                  </div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <span style={{
-                    backgroundColor: colorStock(producto),
-                    color: 'white',
-                    borderRadius: '20px',
-                    padding: '4px 12px',
-                    fontSize: '13px',
-                    fontWeight: 'bold'
-                  }}>
-                    {producto.stock} unid.
-                  </span>
-                  <button
-                    onClick={() => abrirEdicion(producto)}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: '#666',
-                      borderRadius: '8px',
-                      minHeight: '44px',
-                      padding: '0 10px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: 'pointer',
-                      fontSize: '13px'
-                    }}
-                  >
-                    Editar
-                  </button>
-                  <button
-                    onClick={() => eliminarProducto(producto)}
-                    style={{
-                      background: '#c0392b',
-                      border: 'none',
-                      color: 'white',
-                      borderRadius: '8px',
-                      minHeight: '44px',
-                      padding: '0 14px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: 'pointer',
-                      fontSize: '13px'
-                    }}
-                  >
-                    Eliminar
-                  </button>
-                </div>
+        {hayCategorias ? (
+          <>
+            {categoriasExistentes.map(cat => (
+              <div key={cat}>
+                <h3 style={estiloTituloCategoria}>{cat}</h3>
+                {productosPorCategoria.get(cat).map(renderFila)}
+              </div>
+            ))}
+            {productosSinCategoria.length > 0 && (
+              <div>
+                <h3 style={estiloTituloCategoria}>Sin categoría</h3>
+                {productosSinCategoria.map(renderFila)}
               </div>
             )}
-          </div>
-        ))}
+          </>
+        ) : (
+          productos.map(renderFila)
+        )}
       </div>
     </div>
   )
@@ -300,6 +392,15 @@ const estiloInput = {
   color: '#1a1a1a',
   width: '100%',
   boxSizing: 'border-box'
+}
+
+const estiloTituloCategoria = {
+  color: '#666',
+  fontSize: '12px',
+  fontWeight: '700',
+  textTransform: 'uppercase',
+  letterSpacing: '0.06em',
+  margin: '18px 0 8px'
 }
 
 export default Stock

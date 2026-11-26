@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { getAll, getByIndex, agregar, actualizar, eliminar, getRestauranteId } from '../db/database.js'
 import { supabase } from '../db/supabaseClient.js'
 import ModalPago from './ModalPago.jsx'
@@ -12,6 +12,10 @@ const esOptimista = (id) => typeof id === 'string' && id.startsWith('optimista-'
 function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
   const [pedidos, setPedidos] = useState([])
   const [productos, setProductos] = useState([])
+  // Categoria elegida en los chips de la grilla de "agregar productos". Vive
+  // en estado simple (no se persiste) porque alcanza con que sobreviva mientras
+  // la mesa esta abierta: DetalleMesa se monta de cero por mesa (ver arriba).
+  const [categoriaSeleccionada, setCategoriaSeleccionada] = useState('Todos')
   // Catalogo tambien en un ref: cargarPedidos() lo lee para enriquecer las
   // filas con nombre/precio sin depender del closure de estado, que quedaria
   // viejo cuando lo invoca el callback de iniciarSyncMesa (suscripto una vez).
@@ -51,7 +55,6 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
   // se repite en cada alta ni en cada refresco.
   async function cargarCatalogo() {
     const todosProductos = await getAll('productos')
-    todosProductos.sort((a, b) => a.nombre.localeCompare(b.nombre))
     productosRef.current = todosProductos
     setProductos(todosProductos)
   }
@@ -206,6 +209,53 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     }
   }
 
+  // Categorias deducidas de productos (no hardcodeadas): en el orden en que
+  // cada una aparece por primera vez segun el id, para respetar el orden de
+  // la carta. "Otros" se agrega al final solo si hay productos sin categoria.
+  // Si ningun producto tiene categoria, no hay categorias detectadas y la
+  // pantalla no muestra chips (se ve igual que en un restaurante sin carta
+  // categorizada, ej. Vuelos Bar).
+  const compararPorId = (a, b) => (a.id > b.id ? 1 : a.id < b.id ? -1 : 0)
+
+  const { categoriasDetectadas, hayProductosSinCategoria } = useMemo(() => {
+    const ordenadosPorId = [...productos].sort(compararPorId)
+    const vistas = new Set()
+    const categorias = []
+    let sinCategoria = false
+    for (const p of ordenadosPorId) {
+      const cat = (p.categoria || '').trim()
+      if (cat) {
+        if (!vistas.has(cat)) {
+          vistas.add(cat)
+          categorias.push(cat)
+        }
+      } else {
+        sinCategoria = true
+      }
+    }
+    return { categoriasDetectadas: categorias, hayProductosSinCategoria: sinCategoria }
+  }, [productos])
+
+  const hayCategorias = categoriasDetectadas.length > 0
+  const chipsCategoria = hayCategorias
+    ? ['Todos', ...categoriasDetectadas, ...(hayProductosSinCategoria ? ['Otros'] : [])]
+    : []
+
+  // Productos a mostrar en la grilla: sin categorias detectadas, se mantiene
+  // el orden alfabetico de siempre. Con categorias, se filtra por la elegida
+  // y se ordena por id (no alfabeticamente) dentro de esa categoria.
+  const productosFiltrados = useMemo(() => {
+    if (!hayCategorias) {
+      return [...productos].sort((a, b) => a.nombre.localeCompare(b.nombre))
+    }
+    const ordenadosPorId = [...productos].sort(compararPorId)
+    if (categoriaSeleccionada === 'Todos') return ordenadosPorId
+    if (categoriaSeleccionada === 'Otros') {
+      return ordenadosPorId.filter(p => !(p.categoria || '').trim())
+    }
+    return ordenadosPorId.filter(p => (p.categoria || '').trim() === categoriaSeleccionada)
+  }, [productos, hayCategorias, categoriaSeleccionada])
+
   return (
     <div style={{
       position: 'fixed',
@@ -241,13 +291,58 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
         textTransform: 'uppercase',
         letterSpacing: '0.06em'
       }}>Agregar productos</h3>
+
+      {hayCategorias && (
+        <>
+          <style>{`.chips-categoria::-webkit-scrollbar { display: none; }`}</style>
+          <div
+            className="chips-categoria"
+            style={{
+              display: 'flex',
+              gap: '8px',
+              overflowX: 'auto',
+              scrollbarWidth: 'none',
+              msOverflowStyle: 'none',
+              WebkitOverflowScrolling: 'touch',
+              marginBottom: '12px',
+              paddingBottom: '2px'
+            }}
+          >
+            {chipsCategoria.map(categoria => {
+              const activa = categoria === categoriaSeleccionada
+              return (
+                <button
+                  key={categoria}
+                  onClick={() => setCategoriaSeleccionada(categoria)}
+                  style={{
+                    flex: '0 0 auto',
+                    minHeight: '44px',
+                    padding: '0 16px',
+                    borderRadius: '20px',
+                    border: activa ? 'none' : '1px solid #ccc',
+                    backgroundColor: activa ? '#1a73e8' : '#f4f4f5',
+                    color: activa ? 'white' : '#1a1a1a',
+                    fontSize: '14px',
+                    fontWeight: activa ? '700' : '400',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  {categoria}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
+
       <div style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))',
         gap: '10px',
         marginBottom: '24px'
       }}>
-        {productos.map(producto => (
+        {productosFiltrados.map(producto => (
           <button
             key={producto.id}
             onClick={() => agregarProducto(producto)}
