@@ -1,25 +1,18 @@
 import { useState, useEffect, useRef } from 'react'
-import { getAll, getEntreFechas } from '../db/database.js'
+import { supabase } from '../db/supabaseClient.js'
+import { getRestauranteId } from '../db/database.js'
 import { suscribirHistorialInsert, suscribirEstadoConexion, getEstadoConexion } from '../sync.js'
 import { formatearPrecio } from '../formatoMoneda.js'
 import TicketCuenta from './TicketCuenta.jsx'
 
-// Mismo criterio de turno que Resumen.jsx (7am a 7am). Se duplica aca a
-// proposito en vez de importarla: es una funcion pura sin dependencias, y asi
-// no hace falta tocar Resumen.jsx para compartirla.
-function calcularTurno() {
-  const ahora = new Date()
-  const hora = ahora.getHours()
-  const inicioTurno = new Date(ahora)
-  if (hora < 7) {
-    inicioTurno.setDate(inicioTurno.getDate() - 1)
-  }
-  inicioTurno.setHours(7, 0, 0, 0)
-  const finTurno = new Date(inicioTurno)
-  finTurno.setDate(finTurno.getDate() + 1)
-  finTurno.setHours(6, 0, 0, 0)
-  return { inicio: inicioTurno.getTime(), fin: finTurno.getTime() }
-}
+// Intervalo del refresco periodico. El mozo (anon) no recibe los INSERT de
+// historial por Realtime (no tiene SELECT sobre esa tabla: ver
+// cerrar_historial_publico.sql), asi que para el es la UNICA forma de
+// enterarse de cuentas nuevas; por eso corre mas seguido que para el dueño,
+// que ya se entera al toque via suscribirHistorialInsert (Realtime SI le
+// llega, es authenticated) y solo usa este intervalo como red de seguridad.
+const INTERVALO_MOZO_MS = 12000
+const INTERVALO_DUENO_MS = 30000
 
 // Preferencias de interfaz puramente locales a este dispositivo (nunca se
 // sincronizan con el servidor): que cuentas ya se imprimieron (con la hora) y
@@ -38,10 +31,9 @@ function leerImpresos() {
   }
 }
 
-function PuestoImpresion({ nombreRestaurante }) {
+function PuestoImpresion({ nombreRestaurante, rol }) {
   const [conectado, setConectado] = useState(() => getEstadoConexion() === 'SUBSCRIBED')
   const [cuentas, setCuentas] = useState([])
-  const [mesasPorId, setMesasPorId] = useState({})
   const [nuevosIds, setNuevosIds] = useState(() => new Set())
   const [impresos, setImpresos] = useState(() => leerImpresos())
   const [autoImprimir, setAutoImprimir] = useState(() => localStorage.getItem(LS_AUTO_IMPRIMIR) === 'true')
@@ -62,39 +54,55 @@ function PuestoImpresion({ nombreRestaurante }) {
   const imprimiendoRef = useRef(false)
   const cuentaImprimiendoRef = useRef(null)
 
-  function mesaLabelDe(mesaId) {
-    const mesa = mesasPorId[mesaId]
-    if (!mesa) return 'Mesa'
-    return mesa.nombre || `Mesa ${mesa.numero}`
+  // mesa_numero viene null si la mesa fue eliminada (cuentas_para_imprimir
+  // hace left join): se cae a "Mesa <mesa_id>" para no romper la lista ni
+  // el ticket.
+  function mesaLabelDe(cuenta) {
+    return cuenta.mesa_numero != null ? `Mesa ${cuenta.mesa_numero}` : `Mesa ${cuenta.mesa_id}`
   }
 
+  // Usa la RPC cuentas_para_imprimir (ultimas 20 cuentas, ultimas 24hs,
+  // ver supabase/cuentas_para_imprimir.sql) en vez de leer 'historial'
+  // directo: el mozo (anon) no tiene SELECT sobre esa tabla.
   async function cargarCuentas() {
-    const { inicio, fin } = calcularTurno()
-    const [historialTurno, todasMesas] = await Promise.all([
-      getEntreFechas('historial', 'fecha', inicio, fin),
-      getAll('mesas')
-    ])
+    const { data, error } = await supabase.rpc('cuentas_para_imprimir', {
+      p_restaurante_id: getRestauranteId()
+    })
+    if (error || !data) {
+      // Mismo criterio que Resumen.jsx con resumen_turno: no tapar la
+      // pantalla con un error por un fallo de refresco en segundo plano,
+      // solo loguear y reintentar en el proximo intervalo/evento.
+      console.error('cuentas_para_imprimir:', error)
+      return
+    }
 
-    const lookup = {}
-    todasMesas.forEach(m => { lookup[m.id] = m })
-    setMesasPorId(lookup)
-
-    const ordenadas = [...historialTurno].sort((a, b) => b.fecha - a.fecha)
-
+    // La RPC ya ordena por fecha desc.
     // La primera carga nunca marca nada como "nueva" (es el estado de
     // arranque, no una cuenta que llego mientras la pantalla estaba abierta).
-    // Las cargas de despues (el refresco de 30s) si pueden encontrar cuentas
-    // que el listener de Realtime se haya perdido.
+    // Las cargas de despues (el intervalo periodico) si pueden encontrar
+    // cuentas que Realtime se haya perdido (o que, para el mozo, Realtime
+    // directamente nunca le entrega).
     if (huboCargaInicialRef.current) {
       const idsPrevios = new Set(cuentasRef.current.map(c => c.id))
-      const idsNuevos = ordenadas.filter(c => !idsPrevios.has(c.id)).map(c => c.id)
-      if (idsNuevos.length > 0) {
-        setNuevosIds(actuales => new Set([...actuales, ...idsNuevos]))
+      const nuevas = data.filter(c => !idsPrevios.has(c.id))
+      if (nuevas.length > 0) {
+        setNuevosIds(actuales => new Set([...actuales, ...nuevas.map(c => c.id)]))
       }
+      // Se actualiza el ref ANTES de encolar impresiones: procesarCola busca
+      // la cuenta en cuentasRef.current, y recien se actualiza solo via
+      // render en el proximo ciclo si no se hace aca.
+      cuentasRef.current = data
+      if (autoImprimirRef.current) {
+        for (const cuenta of nuevas) {
+          if (!impresosRef.current[cuenta.id]) encolarImpresion(cuenta.id)
+        }
+      }
+    } else {
+      cuentasRef.current = data
     }
     huboCargaInicialRef.current = true
 
-    setCuentas(ordenadas)
+    setCuentas(data)
   }
 
   function encolarImpresion(id) {
@@ -134,27 +142,30 @@ function PuestoImpresion({ nombreRestaurante }) {
   }, [cuentaAImprimir])
 
   // Montaje: carga inicial, suscripciones al canal global (sin crear uno
-  // propio) y el refresco de seguridad cada 30s. Todo se desarma al
-  // desmontar (cambiar de pantalla o cerrar sesion).
+  // propio) y el refresco periodico. Todo se desarma al desmontar (cambiar
+  // de pantalla o cerrar sesion).
+  //
+  // Dueño (authenticated): Realtime SI le entrega los INSERT de historial,
+  // asi que ademas de suscribirse usa solo el intervalo largo (30s) como red
+  // de seguridad, igual que el resto de la app.
+  // Mozo (anon): Realtime NO le entrega esos INSERT (no tiene SELECT sobre
+  // historial), asi que no tiene sentido suscribirse; el intervalo corto
+  // (12s) es su UNICA forma de enterarse de cuentas nuevas.
   useEffect(() => {
     let activo = true
 
     cargarCuentas()
 
-    const detenerHistorial = suscribirHistorialInsert((filaNueva) => {
-      if (!activo) return
-      setCuentas(prev => (prev.some(c => c.id === filaNueva.id) ? prev : [filaNueva, ...prev]))
-      setNuevosIds(prev => new Set(prev).add(filaNueva.id))
-      if (autoImprimirRef.current && !impresosRef.current[filaNueva.id]) {
-        encolarImpresion(filaNueva.id)
-      }
-    })
+    const detenerHistorial = rol === 'dueno'
+      ? suscribirHistorialInsert(() => { if (activo) cargarCuentas() })
+      : () => {}
 
     const detenerEstado = suscribirEstadoConexion((status) => {
       if (activo) setConectado(status === 'SUBSCRIBED')
     })
 
-    const intervalo = setInterval(() => { if (activo) cargarCuentas() }, 30000)
+    const intervaloMs = rol === 'mozo' ? INTERVALO_MOZO_MS : INTERVALO_DUENO_MS
+    const intervalo = setInterval(() => { if (activo) cargarCuentas() }, intervaloMs)
 
     function alTerminarImprimir() {
       const cuenta = cuentaImprimiendoRef.current
@@ -182,7 +193,7 @@ function PuestoImpresion({ nombreRestaurante }) {
       window.removeEventListener('afterprint', alTerminarImprimir)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [rol])
 
   // Persistencia de preferencias locales. Separado del efecto de arriba para
   // que escribir a localStorage no dependa de cuando se monta la pantalla.
@@ -269,7 +280,7 @@ function PuestoImpresion({ nombreRestaurante }) {
       </button>
 
       {cuentas.length === 0 ? (
-        <p style={{ color: '#888' }}>No hay cuentas cerradas en este turno todavía.</p>
+        <p style={{ color: '#888' }}>No hay cuentas cerradas en las últimas 24 horas.</p>
       ) : (
         <div>
           {cuentas.map(cuenta => {
@@ -294,7 +305,7 @@ function PuestoImpresion({ nombreRestaurante }) {
               >
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ fontWeight: 'bold' }}>{mesaLabelDe(cuenta.mesa_id)}</span>
+                    <span style={{ fontWeight: 'bold' }}>{mesaLabelDe(cuenta)}</span>
                     {esNueva && (
                       <span style={{
                         backgroundColor: '#e07b00',
@@ -345,7 +356,7 @@ function PuestoImpresion({ nombreRestaurante }) {
       {cuentaAImprimir && (
         <TicketCuenta
           nombreRestaurante={nombreRestaurante}
-          mesaLabel={mesaLabelDe(cuentaAImprimir.mesa_id)}
+          mesaLabel={mesaLabelDe(cuentaAImprimir)}
           fecha={cuentaAImprimir.fecha}
           detalle={cuentaAImprimir.detalle}
           total={cuentaAImprimir.total}

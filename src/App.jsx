@@ -364,7 +364,7 @@ function App() {
           )}
 
           {pantalla === 'impresion' && (
-            <PuestoImpresion nombreRestaurante={nombreRestaurante} />
+            <PuestoImpresion nombreRestaurante={nombreRestaurante} rol={rol} />
           )}
         </Suspense>
       )}

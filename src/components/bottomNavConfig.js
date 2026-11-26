@@ -16,7 +16,7 @@ export const NAV_ITEMS = [
   { ruta: 'stock',     label: 'Stock',     icono: Package,       roles: ['dueno'] },
   { ruta: 'resumen',   label: 'Resumen',   icono: ClipboardList, roles: ['dueno', 'mozo'] },
   { ruta: 'codigo',    label: 'Código de acceso', icono: KeyRound, roles: ['dueno'] },
-  { ruta: 'impresion', label: 'Puesto de impresión', icono: Printer, roles: ['dueno'] },
+  { ruta: 'impresion', label: 'Puesto de impresión', icono: Printer, roles: ['dueno', 'mozo'] },
 ]
 
 export const COLOR_ACTIVO = '#1a73e8'
