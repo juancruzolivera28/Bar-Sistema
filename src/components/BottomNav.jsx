@@ -1,6 +1,11 @@
+import { memo } from 'react'
 import { NAV_ITEMS, COLOR_ACTIVO, COLOR_INACTIVO, ALTO_BOTTOM_NAV } from './bottomNavConfig.js'
 
-export default function BottomNav({ rol, pantalla, onCambiarPantalla }) {
+// Memoizado: App.jsx re-renderiza en cada bump de refrescarGlobal/refrescarStock
+// (cada evento de Realtime o cada 15s), pero rol/pantalla/onCambiarPantalla
+// (este ultimo ya es estable: es el setPantalla de useState) casi nunca
+// cambian. Mismo JSX/estilos que antes, sin cambios visuales.
+function BottomNav({ rol, pantalla, onCambiarPantalla }) {
   const items = NAV_ITEMS.filter(item => item.roles.includes(rol))
 
   return (
@@ -52,3 +57,5 @@ export default function BottomNav({ rol, pantalla, onCambiarPantalla }) {
     </nav>
   )
 }
+
+export default memo(BottomNav)
