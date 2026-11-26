@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback, memo } from 'react'
 import { getAll, getEntreFechas, agregar, eliminar, getRestauranteId } from '../db/database.js'
 import { leerCache, escribirCache } from '../cacheMemoria.js'
 import { formatearPrecio } from '../formatoMoneda.js'
@@ -11,6 +11,80 @@ function fechaISOHoy() {
   const dd = String(d.getDate()).padStart(2, '0')
   return `${d.getFullYear()}-${mm}-${dd}`
 }
+
+function fechaCorta(ms) {
+  return new Date(ms).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })
+}
+
+// A nivel de modulo y memoizadas: cada tecla tipeada en el formulario de
+// "+ Gasto" re-renderiza Dashboard entero: mientras `ingreso`/`gasto` sigan
+// siendo el mismo objeto (cargarDatos solo trae datos nuevos en el bump de
+// refrescar, no en cada tecla) estas filas se saltean ese re-render.
+const FilaIngreso = memo(function FilaIngreso({ ingreso, numeroMesa }) {
+  return (
+    <div style={{
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      borderBottom: '1px solid #e0e0e0',
+      padding: '10px 4px'
+    }}>
+      <div>
+        <div style={{ fontSize: '13px', color: '#666' }}>
+          {fechaCorta(ingreso.fecha)}
+        </div>
+        <div style={{ fontSize: '12px', color: '#666', marginTop: '2px' }}>
+          {numeroMesa != null ? `Mesa ${numeroMesa} · ` : ''}cuenta cerrada
+        </div>
+      </div>
+      <span style={{ fontWeight: 'bold', color: '#2a9d5c' }}>
+        {formatearPrecio(ingreso.total)}
+      </span>
+    </div>
+  )
+})
+
+const FilaGasto = memo(function FilaGasto({ gasto, onEliminar }) {
+  return (
+    <div style={{
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      borderBottom: '1px solid #e0e0e0',
+      padding: '10px 4px',
+      gap: '10px',
+      flexWrap: 'wrap'
+    }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontWeight: 'bold', fontSize: '15px' }}>
+          {gasto.descripcion}
+        </div>
+        <div style={{ fontSize: '12px', color: '#666', marginTop: '2px' }}>
+          {fechaCorta(gasto.fecha)} · {gasto.categoria}
+        </div>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <span style={{ fontWeight: 'bold', color: '#c0392b' }}>
+          {formatearPrecio(gasto.monto)}
+        </span>
+        <button
+          onClick={() => onEliminar(gasto)}
+          style={{
+            background: '#c0392b',
+            border: 'none',
+            color: 'white',
+            borderRadius: '6px',
+            padding: '6px 12px',
+            cursor: 'pointer',
+            fontSize: '13px'
+          }}
+        >
+          Eliminar
+        </button>
+      </div>
+    </div>
+  )
+})
 
 function Dashboard({ refrescar }) {
   const hoy = new Date()
@@ -129,9 +203,12 @@ function Dashboard({ refrescar }) {
     .toLocaleDateString('es-AR', { month: 'long', year: 'numeric' })
   const nombreMes = nombreMesRaw.charAt(0).toUpperCase() + nombreMesRaw.slice(1)
 
-  function fechaCorta(ms) {
-    return new Date(ms).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })
-  }
+  // Handler estable (mismo patron que DetalleMesa/Stock): el ref siempre
+  // apunta a la version mas nueva de eliminarGasto sin que esta cambie ni un
+  // poco, para que FilaGasto pueda saltearse re-renders innecesarios.
+  const eliminarGastoRef = useRef(eliminarGasto)
+  eliminarGastoRef.current = eliminarGasto
+  const manejarClickEliminarGasto = useCallback((gasto) => eliminarGastoRef.current(gasto), [])
 
   const formulario = (
     <div style={{
@@ -349,30 +426,9 @@ function Dashboard({ refrescar }) {
           <p style={{ color: '#888', margin: 0 }}>Sin ingresos este mes.</p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column' }}>
-            {ingresos.map((ingreso) => {
-              const numeroMesa = mesasPorId[ingreso.mesa_id]
-              return (
-                <div key={ingreso.id} style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  borderBottom: '1px solid #e0e0e0',
-                  padding: '10px 4px'
-                }}>
-                  <div>
-                    <div style={{ fontSize: '13px', color: '#666' }}>
-                      {fechaCorta(ingreso.fecha)}
-                    </div>
-                    <div style={{ fontSize: '12px', color: '#666', marginTop: '2px' }}>
-                      {numeroMesa != null ? `Mesa ${numeroMesa} · ` : ''}cuenta cerrada
-                    </div>
-                  </div>
-                  <span style={{ fontWeight: 'bold', color: '#2a9d5c' }}>
-                    {formatearPrecio(ingreso.total)}
-                  </span>
-                </div>
-              )
-            })}
+            {ingresos.map((ingreso) => (
+              <FilaIngreso key={ingreso.id} ingreso={ingreso} numeroMesa={mesasPorId[ingreso.mesa_id]} />
+            ))}
           </div>
         )}
       </div>
@@ -398,43 +454,7 @@ function Dashboard({ refrescar }) {
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             {gastos.map((gasto) => (
-              <div key={gasto.id} style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                borderBottom: '1px solid #e0e0e0',
-                padding: '10px 4px',
-                gap: '10px',
-                flexWrap: 'wrap'
-              }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 'bold', fontSize: '15px' }}>
-                    {gasto.descripcion}
-                  </div>
-                  <div style={{ fontSize: '12px', color: '#666', marginTop: '2px' }}>
-                    {fechaCorta(gasto.fecha)} · {gasto.categoria}
-                  </div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <span style={{ fontWeight: 'bold', color: '#c0392b' }}>
-                    {formatearPrecio(gasto.monto)}
-                  </span>
-                  <button
-                    onClick={() => eliminarGasto(gasto)}
-                    style={{
-                      background: '#c0392b',
-                      border: 'none',
-                      color: 'white',
-                      borderRadius: '6px',
-                      padding: '6px 12px',
-                      cursor: 'pointer',
-                      fontSize: '13px'
-                    }}
-                  >
-                    Eliminar
-                  </button>
-                </div>
-              </div>
+              <FilaGasto key={gasto.id} gasto={gasto} onEliminar={manejarClickEliminarGasto} />
             ))}
           </div>
         )}

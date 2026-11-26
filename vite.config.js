@@ -49,9 +49,6 @@ export default defineConfig(({ mode }) => {
         }
       })
     ],
-    optimizeDeps: {
-      exclude: ['sql.js']
-    },
     server: {
       host: true
     }

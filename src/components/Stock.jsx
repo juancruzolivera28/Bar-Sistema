@@ -1,6 +1,92 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback, memo } from 'react'
 import { getAll, agregar, actualizar, eliminar } from '../db/database.js'
 import { formatearPrecio } from '../formatoMoneda.js'
+
+function colorStock(producto) {
+  if (producto.stock === 0) return '#c0392b'
+  if (producto.stockMinimo && producto.stock <= producto.stockMinimo) return '#e07b00'
+  return '#2a9d5c'
+}
+
+// A nivel de modulo y memoizado: cada tecla tipeada en el formulario de alta
+// o edicion (mas abajo) re-renderiza Stock entero, pero mientras `producto`
+// siga siendo el mismo objeto (cargarProductos solo cambia cuando de verdad
+// hay un alta/edicion/baja, no en cada tecla) y el handler sea estable, esta
+// fila se saltea ese re-render. Mismo JSX/estilos que antes.
+const FilaProducto = memo(function FilaProducto({ producto, onEditar, onEliminar }) {
+  return (
+    <div style={{
+      borderBottom: '1px solid #e0e0e0',
+      padding: '14px 4px',
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: '10px'
+    }}>
+      <div>
+        <div style={{ fontWeight: 'bold', fontSize: '16px' }}>{producto.nombre}</div>
+        <div style={{ fontSize: '13px', color: '#666', marginTop: '2px' }}>
+          {formatearPrecio(producto.precio)}
+        </div>
+        <div style={{ fontSize: '12px', color: '#666' }}>
+          Stock mínimo: {producto.stockMinimo || 0}
+        </div>
+        {producto.categoria && (
+          <div style={{ fontSize: '12px', color: '#999' }}>{producto.categoria}</div>
+        )}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <span style={{
+          backgroundColor: colorStock(producto),
+          color: 'white',
+          borderRadius: '20px',
+          padding: '4px 12px',
+          fontSize: '13px',
+          fontWeight: 'bold'
+        }}>
+          {producto.stock} unid.
+        </span>
+        <button
+          onClick={() => onEditar(producto)}
+          style={{
+            background: 'none',
+            border: 'none',
+            color: '#666',
+            borderRadius: '8px',
+            minHeight: '44px',
+            padding: '0 10px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+            fontSize: '13px'
+          }}
+        >
+          Editar
+        </button>
+        <button
+          onClick={() => onEliminar(producto)}
+          style={{
+            background: '#c0392b',
+            border: 'none',
+            color: 'white',
+            borderRadius: '8px',
+            minHeight: '44px',
+            padding: '0 14px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+            fontSize: '13px'
+          }}
+        >
+          Eliminar
+        </button>
+      </div>
+    </div>
+  )
+})
 
 function Stock({ refrescarStock }) {
   const [productos, setProductos] = useState([])
@@ -105,12 +191,6 @@ function Stock({ refrescarStock }) {
     cargarProductos()
   }
 
-  function colorStock(producto) {
-    if (producto.stock === 0) return '#c0392b'
-    if (producto.stockMinimo && producto.stock <= producto.stockMinimo) return '#e07b00'
-    return '#2a9d5c'
-  }
-
   const productosBajoStock = productos.filter(p => p.stockMinimo && p.stock <= p.stockMinimo)
 
   // Categorias existentes para el select del formulario y para agrupar la
@@ -135,80 +215,24 @@ function Stock({ refrescarStock }) {
   }
   const hayCategorias = categoriasExistentes.length > 0
 
+  // Handlers estables (mismo patron que DetalleMesa): el ref siempre apunta a
+  // la version mas nueva de abrirEdicion/eliminarProducto, y el callback que
+  // se pasa como prop a FilaProducto tiene identidad fija. Asi React.memo
+  // puede saltearse el re-render de las filas sin que abrirEdicion ni
+  // eliminarProducto cambien en absoluto.
+  const abrirEdicionRef = useRef(abrirEdicion)
+  abrirEdicionRef.current = abrirEdicion
+  const manejarClickEditar = useCallback((producto) => abrirEdicionRef.current(producto), [])
+
+  const eliminarProductoRef = useRef(eliminarProducto)
+  eliminarProductoRef.current = eliminarProducto
+  const manejarClickEliminar = useCallback((producto) => eliminarProductoRef.current(producto), [])
+
   function renderFila(producto) {
     return (
       <div key={producto.id}>
         {editando === producto.id ? formulario : (
-          <div style={{
-            borderBottom: '1px solid #e0e0e0',
-            padding: '14px 4px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '10px'
-          }}>
-            <div>
-              <div style={{ fontWeight: 'bold', fontSize: '16px' }}>{producto.nombre}</div>
-              <div style={{ fontSize: '13px', color: '#666', marginTop: '2px' }}>
-                {formatearPrecio(producto.precio)}
-              </div>
-              <div style={{ fontSize: '12px', color: '#666' }}>
-                Stock mínimo: {producto.stockMinimo || 0}
-              </div>
-              {producto.categoria && (
-                <div style={{ fontSize: '12px', color: '#999' }}>{producto.categoria}</div>
-              )}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <span style={{
-                backgroundColor: colorStock(producto),
-                color: 'white',
-                borderRadius: '20px',
-                padding: '4px 12px',
-                fontSize: '13px',
-                fontWeight: 'bold'
-              }}>
-                {producto.stock} unid.
-              </span>
-              <button
-                onClick={() => abrirEdicion(producto)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#666',
-                  borderRadius: '8px',
-                  minHeight: '44px',
-                  padding: '0 10px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  fontSize: '13px'
-                }}
-              >
-                Editar
-              </button>
-              <button
-                onClick={() => eliminarProducto(producto)}
-                style={{
-                  background: '#c0392b',
-                  border: 'none',
-                  color: 'white',
-                  borderRadius: '8px',
-                  minHeight: '44px',
-                  padding: '0 14px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  fontSize: '13px'
-                }}
-              >
-                Eliminar
-              </button>
-            </div>
-          </div>
+          <FilaProducto producto={producto} onEditar={manejarClickEditar} onEliminar={manejarClickEliminar} />
         )}
       </div>
     )
