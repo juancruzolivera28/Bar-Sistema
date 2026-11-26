@@ -136,9 +136,34 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
   }
 
   // Imprime apenas el ticket elegido queda en pantalla (el effect corre
-  // despues de que React ya aplico el nuevo cuentaAImprimir al DOM).
+  // despues de que React ya aplico el nuevo cuentaAImprimir al DOM, asi que
+  // TicketCuenta ya esta montado con el contenido final y se puede medir).
+  //
+  // El ticket es de alto variable (papel en rollo, no hoja fija): antes de
+  // imprimir se mide su alto real en pantalla (el portal lo deja fuera de
+  // pantalla pero con layout real, ver TicketCuenta.jsx) y se inyecta un
+  // <style id="ticket-page-size"> con el @page exacto para esa cuenta. Se
+  // quita en alTerminarImprimir (evento afterprint), asi la proxima cuenta
+  // calcula el suyo propio sin arrastrar el alto de la anterior.
   useEffect(() => {
-    if (cuentaAImprimir) window.print()
+    if (!cuentaAImprimir) return
+
+    const elTicket = document.querySelector('.ticket-imprimible')
+    if (elTicket) {
+      const alturaPx = elTicket.getBoundingClientRect().height
+      // px -> mm (96 px = 1 in = 25.4 mm) + ~8mm de margen para el corte.
+      const alturaMm = Math.max(40, Math.ceil((alturaPx * 25.4 / 96) + 8))
+
+      let estiloPagina = document.getElementById('ticket-page-size')
+      if (!estiloPagina) {
+        estiloPagina = document.createElement('style')
+        estiloPagina.id = 'ticket-page-size'
+        document.head.appendChild(estiloPagina)
+      }
+      estiloPagina.textContent = `@page { size: 80mm ${alturaMm}mm; margin: 0; }`
+    }
+
+    window.print()
   }, [cuentaAImprimir])
 
   // Montaje: carga inicial, suscripciones al canal global (sin crear uno
@@ -168,6 +193,11 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
     const intervalo = setInterval(() => { if (activo) cargarCuentas() }, intervaloMs)
 
     function alTerminarImprimir() {
+      // Saca el tamaño de pagina de la cuenta recien impresa: la proxima
+      // calcula el suyo (si no se quitara, un @page viejo mas alto podria
+      // quedar pisando al de la siguiente cuenta mas corta por un instante).
+      document.getElementById('ticket-page-size')?.remove()
+
       const cuenta = cuentaImprimiendoRef.current
       if (cuenta) {
         setImpresos(prev => ({ ...prev, [cuenta.id]: Date.now() }))
