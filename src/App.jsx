@@ -1,20 +1,26 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { initDB, setOnError, getRestauranteId, setRestauranteId as fijarRestauranteActivo } from './db/database.js'
 import { vaciarCache } from './cacheMemoria.js'
 import { supabase } from './db/supabaseClient.js'
 import Mesas from './components/mesas.jsx'
 import MesasGenerico from './components/MesasGenerico.jsx'
 import DetalleMesa from './components/DetalleMesa.jsx'
-import Stock from './components/Stock.jsx'
-import Resumen from './components/Resumen.jsx'
-import Dashboard from './components/Dashboard.jsx'
 import Login from './components/Login.jsx'
 import NuevaContrasena from './components/NuevaContrasena.jsx'
-import CodigoAcceso from './components/CodigoAcceso.jsx'
 import BottomNav from './components/BottomNav.jsx'
 import { ALTO_BOTTOM_NAV } from './components/bottomNavConfig.js'
 import { iniciarSync, detenerSync } from './sync.js'
 import './App.css'
+
+// Pantallas que no hacen falta en el primer render (ni Mesas, que es la
+// pantalla inicial, ni Login/DetalleMesa) se cargan en su propio chunk: asi
+// el bundle inicial no las incluye. El efecto de "precarga" mas abajo (sobre
+// `rol`) dispara el import() apenas se conoce el rol, para que no haya
+// parpadeo del fallback de Suspense la primera vez que el usuario navega ahi.
+const Stock = lazy(() => import('./components/Stock.jsx'))
+const Resumen = lazy(() => import('./components/Resumen.jsx'))
+const Dashboard = lazy(() => import('./components/Dashboard.jsx'))
+const CodigoAcceso = lazy(() => import('./components/CodigoAcceso.jsx'))
 
 const LS_RESTAURANTE = 'bar_sistema_restaurante_id'
 
@@ -149,6 +155,24 @@ function App() {
       sub.subscription.unsubscribe()
     }
   }, [revalidarSesion])
+
+  // Precarga de los chunks de las pantallas con carga diferida (React.lazy)
+  // apenas se conoce el rol: el import() de abajo usa el mismo especificador
+  // que el lazy() de arriba, asi que el modulo queda en cache del navegador y
+  // React.lazy no vuelve a pedirlo por red. Evita el parpadeo del fallback de
+  // Suspense la primera vez que el usuario entra a esa pantalla.
+  useEffect(() => {
+    if (rol === 'dueno') {
+      import('./components/Dashboard.jsx')
+      import('./components/Stock.jsx')
+      import('./components/Resumen.jsx')
+      import('./components/CodigoAcceso.jsx')
+    } else if (rol === 'mozo') {
+      // Mozo solo ve "Resumen" entre las pantallas con carga diferida
+      // (bottomNavConfig.js): las otras tres son exclusivas de dueño.
+      import('./components/Resumen.jsx')
+    }
+  }, [rol])
 
   useEffect(() => {
     function handleOnline() {
@@ -304,20 +328,24 @@ function App() {
         />
       )}
 
-      {pantalla === 'stock' && (
-        <Stock refrescarStock={refrescarStock} />
-      )}
+      {(pantalla === 'stock' || pantalla === 'resumen' || pantalla === 'dashboard' || pantalla === 'codigo') && (
+        <Suspense fallback={<div style={{ padding: '20px', color: '#1a1a1a' }}><p>Cargando...</p></div>}>
+          {pantalla === 'stock' && (
+            <Stock refrescarStock={refrescarStock} />
+          )}
 
-      {pantalla === 'resumen' && (
-        <Resumen />
-      )}
+          {pantalla === 'resumen' && (
+            <Resumen />
+          )}
 
-      {pantalla === 'dashboard' && (
-        <Dashboard refrescar={refrescarGlobal} />
-      )}
+          {pantalla === 'dashboard' && (
+            <Dashboard refrescar={refrescarGlobal} />
+          )}
 
-      {pantalla === 'codigo' && (
-        <CodigoAcceso restauranteId={restauranteId} />
+          {pantalla === 'codigo' && (
+            <CodigoAcceso restauranteId={restauranteId} />
+          )}
+        </Suspense>
       )}
 
       {mesaSeleccionada && (
