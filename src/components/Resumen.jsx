@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../db/supabaseClient.js'
 import { getRestauranteId } from '../db/database.js'
 import { leerCache, escribirCache } from '../cacheMemoria.js'
+import { formatearPrecio } from '../formatoMoneda.js'
 
 function Resumen() {
   function calcularTurno() {
@@ -117,7 +118,7 @@ function Resumen() {
               Ticket promedio
             </div>
             <div style={{ fontSize: '22px', fontWeight: 'bold' }}>
-              ${datos.ticketPromedio.toLocaleString()}
+              {formatearPrecio(datos.ticketPromedio)}
             </div>
           </div>
 
@@ -140,7 +141,7 @@ function Resumen() {
       <div style={{ marginBottom: '20px' }}>
         <div style={{ color: '#666', fontSize: '13px', marginBottom: '4px' }}>Total del día</div>
         <div style={{ fontSize: '40px', fontWeight: 'bold', marginBottom: '16px' }}>
-          ${datos.totalGeneral.toLocaleString()}
+          {formatearPrecio(datos.totalGeneral)}
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
@@ -152,7 +153,7 @@ function Resumen() {
             <div key={key} style={estiloTarjeta}>
               <div style={{ fontSize: '12px', color: '#666', marginBottom: '4px' }}>{label}</div>
               <div style={{ fontSize: '18px', fontWeight: 'bold' }}>
-                ${(datos.totales[key] || 0).toLocaleString()}
+                {formatearPrecio(datos.totales[key])}
               </div>
             </div>
           ))}
@@ -224,7 +225,7 @@ function Resumen() {
               }}>
                 <span style={{ color: '#666', fontSize: '13px' }}>{cuenta.fechaHora}</span>
                 <span style={{ fontWeight: 'bold', fontSize: '16px' }}>
-                  ${cuenta.total.toLocaleString()}
+                  {formatearPrecio(cuenta.total)}
                 </span>
               </div>
 
@@ -237,7 +238,7 @@ function Resumen() {
                     color: '#555'
                   }}>
                     <span>{item.nombre} × {item.cantidad}</span>
-                    <span>${(item.precio * item.cantidad).toLocaleString()}</span>
+                    <span>{formatearPrecio(item.precio * item.cantidad)}</span>
                   </div>
                 ))}
               </div>
@@ -251,7 +252,7 @@ function Resumen() {
                     fontSize: '12px',
                     color: '#666'
                   }}>
-                    {pago.metodo}: ${(pago.monto || 0).toLocaleString()}
+                    {pago.metodo}: {formatearPrecio(pago.monto)}
                   </span>
                 ))}
               </div>

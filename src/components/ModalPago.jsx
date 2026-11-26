@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { formatearPrecio } from '../formatoMoneda.js'
 
 function ModalPago({ total, onConfirmar, onCancelar, procesando = false }) {
   const [modo, setModo] = useState(null) // null | 'mixto'
@@ -20,7 +21,7 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false }) {
       return
     }
     if (monto > falta) {
-      alert(`El monto no puede superar lo que falta: $${falta.toLocaleString()}`)
+      alert(`El monto no puede superar lo que falta: ${formatearPrecio(falta)}`)
       return
     }
     setPagos([...pagos, { metodo: metodoActual, monto }])
@@ -61,7 +62,7 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false }) {
 
         <h3 style={{ margin: '0 0 8px 0', fontSize: '18px' }}>Cerrar cuenta</h3>
         <div style={{ fontSize: '28px', fontWeight: 'bold', marginBottom: '24px' }}>
-          Total: ${total.toLocaleString()}
+          Total: {formatearPrecio(total)}
         </div>
 
         {modo === null && (
@@ -139,7 +140,7 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false }) {
               justifyContent: 'space-between'
             }}>
               <span style={{ color: '#666', fontSize: '14px' }}>Pagado</span>
-              <span style={{ fontWeight: 'bold', color: '#666', fontSize: '14px' }}>${totalPagado.toLocaleString()}</span>
+              <span style={{ fontWeight: 'bold', color: '#666', fontSize: '14px' }}>{formatearPrecio(totalPagado)}</span>
             </div>
 
             <div style={{
@@ -151,7 +152,7 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false }) {
             }}>
               <span style={{ color: '#666' }}>Falta</span>
               <span style={{ fontWeight: 'bold', color: falta > 0 ? '#e07b00' : '#2a9d5c' }}>
-                ${falta.toLocaleString()}
+                {formatearPrecio(falta)}
               </span>
             </div>
 
@@ -168,7 +169,7 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false }) {
                   }}>
                     <span>{etiquetaMetodo(pago.metodo)}</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <span>${pago.monto.toLocaleString()}</span>
+                      <span>{formatearPrecio(pago.monto)}</span>
                       <button
                         onClick={() => quitarPago(i)}
                         aria-label="Quitar pago"
@@ -223,7 +224,7 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false }) {
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <input
                     type="number"
-                    placeholder={`Monto (máx $${falta.toLocaleString()})`}
+                    placeholder={`Monto (máx ${formatearPrecio(falta)})`}
                     value={montoActual}
                     onChange={(e) => setMontoActual(e.target.value)}
                     style={{

@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { getAll, getByIndex, agregar, actualizar, eliminar, getRestauranteId } from '../db/database.js'
+import { formatearPrecio } from '../formatoMoneda.js'
 import { supabase } from '../db/supabaseClient.js'
 import ModalPago from './ModalPago.jsx'
 import { iniciarSyncMesa } from '../sync.js'
@@ -358,7 +359,7 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
             }}
           >
             <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>{producto.nombre}</div>
-            <div style={{ fontSize: '12px', opacity: 0.8 }}>${producto.precio.toLocaleString()}</div>
+            <div style={{ fontSize: '12px', opacity: 0.8 }}>{formatearPrecio(producto.precio)}</div>
             <div style={{ fontSize: '11px', opacity: 0.6 }}>Stock: {producto.stock}</div>
           </button>
         ))}
@@ -387,12 +388,12 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
                 <div>
                   <div style={{ fontWeight: 'bold' }}>{pedido.nombre}</div>
                   <div style={{ fontSize: '13px', color: '#666' }}>
-                    ${pedido.precio?.toLocaleString()} × {pedido.cantidad}
+                    {formatearPrecio(pedido.precio)} × {pedido.cantidad}
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <span style={{ fontWeight: 'bold' }}>
-                    ${((pedido.precio || 0) * pedido.cantidad).toLocaleString()}
+                    {formatearPrecio((pedido.precio || 0) * pedido.cantidad)}
                   </span>
                   <button
                     onClick={() => quitarProducto(pedido)}
@@ -435,7 +436,7 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
       }}>
         <div>
           <div style={{ color: '#666', fontSize: '13px' }}>Total</div>
-          <div style={{ fontSize: '30px', fontWeight: 'bold' }}>${total.toLocaleString()}</div>
+          <div style={{ fontSize: '30px', fontWeight: 'bold' }}>{formatearPrecio(total)}</div>
         </div>
         <button
           onClick={() => setMostrarModalPago(true)}

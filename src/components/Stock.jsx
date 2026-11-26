@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { getAll, agregar, actualizar, eliminar } from '../db/database.js'
+import { formatearPrecio } from '../formatoMoneda.js'
 
 function Stock({ refrescarStock }) {
   const [productos, setProductos] = useState([])
@@ -150,7 +151,7 @@ function Stock({ refrescarStock }) {
             <div>
               <div style={{ fontWeight: 'bold', fontSize: '16px' }}>{producto.nombre}</div>
               <div style={{ fontSize: '13px', color: '#666', marginTop: '2px' }}>
-                ${producto.precio.toLocaleString()}
+                {formatearPrecio(producto.precio)}
               </div>
               <div style={{ fontSize: '12px', color: '#666' }}>
                 Stock mínimo: {producto.stockMinimo || 0}

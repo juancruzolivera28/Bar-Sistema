@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { getAll, getEntreFechas, agregar, eliminar, getRestauranteId } from '../db/database.js'
 import { leerCache, escribirCache } from '../cacheMemoria.js'
+import { formatearPrecio } from '../formatoMoneda.js'
 
 const CATEGORIAS = ['Proveedores', 'Sueldos', 'Servicios', 'Alquiler', 'Otros']
 
@@ -305,13 +306,13 @@ function Dashboard({ refrescar }) {
         <div style={estiloTarjeta}>
           <div style={{ color: '#666', fontSize: '12px' }}>Total Ganado</div>
           <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#2a9d5c' }}>
-            ${totalGanado.toLocaleString()}
+            {formatearPrecio(totalGanado)}
           </div>
         </div>
         <div style={estiloTarjeta}>
           <div style={{ color: '#666', fontSize: '12px' }}>Total Gastado</div>
           <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#c0392b' }}>
-            ${totalGastado.toLocaleString()}
+            {formatearPrecio(totalGastado)}
           </div>
         </div>
         <div style={estiloTarjeta}>
@@ -321,7 +322,7 @@ function Dashboard({ refrescar }) {
             fontWeight: 'bold',
             color: neta >= 0 ? '#2a9d5c' : '#c0392b'
           }}>
-            ${neta.toLocaleString()}
+            {formatearPrecio(neta)}
           </div>
         </div>
       </div>
@@ -367,7 +368,7 @@ function Dashboard({ refrescar }) {
                     </div>
                   </div>
                   <span style={{ fontWeight: 'bold', color: '#2a9d5c' }}>
-                    ${ingreso.total.toLocaleString()}
+                    {formatearPrecio(ingreso.total)}
                   </span>
                 </div>
               )
@@ -416,7 +417,7 @@ function Dashboard({ refrescar }) {
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                   <span style={{ fontWeight: 'bold', color: '#c0392b' }}>
-                    ${gasto.monto.toLocaleString()}
+                    {formatearPrecio(gasto.monto)}
                   </span>
                   <button
                     onClick={() => eliminarGasto(gasto)}
