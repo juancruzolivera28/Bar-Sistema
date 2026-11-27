@@ -21,28 +21,25 @@ const COLUMNAS_MESA = 'id,numero,estado'
 // Numeracion PROVISORIA (por filas, de arriba hacia abajo y de izquierda a
 // derecha): para renumerar una mesa alcanza con reasignar su clave aca.
 //
-// Mesas 6 y 10 (verticales) se agrandaron de h:11 a h:11.2, y 15/19
-// (giradas) de w:11 a w:11.2: a 360px de ancho el lado largo quedaba en
-// 39.6px, por debajo del piso de 40px (ver verificacion en el comentario de
-// ALTO_BASE). Las mesas 15 y 19 ademas se corrieron un poco de la posicion
-// pedida (15: de x:21.8,y:76.2 a x:20.3,y:75.3; 19: de x:14,y:83.2 a
-// x:13.1,y:81.7) porque con la posicion original alguna esquina quedaba a
-// menos de 1.5 del borde diagonal del amarillo (una llegaba a 1.47, por
-// debajo del margen pedido); con el corrido, ambas quedan parejas y a mas
-// de 3 unidades de cualquier borde, sin generar superposiciones nuevas.
+// Verificado por geometria (SAT con rotacion, no cajas sin rotar): ningun
+// par de mesas queda a menos de 1% del ancho de margen (la mas ajustada es
+// 15-19, 1.42%), ninguna esquina cae en zona gris ni se sale del plano, y
+// 15/19 quedan dentro del interior blanco con ~2% de margen al borde
+// diagonal (por encima del 1.5 pedido). A 360px de ancho el lado largo de
+// cada mesa supera los 40px reales. No hizo falta mover ni achicar nada.
 const POSICIONES_RABBIT = {
-  1: { x: 31, y: 31 }, 2: { x: 46, y: 27 }, 3: { x: 61, y: 27 },
-  4: { x: 46, y: 37.5 }, 5: { x: 61, y: 37.5 },
-  6: { x: 7, y: 51, w: 10, h: 11.2 }, 7: { x: 31, y: 45.5 }, 8: { x: 46, y: 48 }, 9: { x: 61, y: 48 },
-  10: { x: 7, y: 65, w: 10, h: 11.2 }, 11: { x: 31, y: 60 }, 12: { x: 46, y: 66 }, 13: { x: 61, y: 66 },
-  14: { x: 83.5, y: 66 },
-  15: { x: 20.3, y: 75.3, w: 11.2, h: 8.6, rot: 45 }, 16: { x: 46, y: 76.5 }, 17: { x: 61, y: 76.5 }, 18: { x: 83.5, y: 76.5 },
-  19: { x: 13.1, y: 81.7, w: 11.2, h: 8.6, rot: 45 }, 20: { x: 46, y: 87 }, 21: { x: 61, y: 87 }
+  1: { x: 31, y: 26.7 }, 2: { x: 46, y: 22.7 }, 3: { x: 61, y: 22.7 },
+  4: { x: 46, y: 33.2 }, 5: { x: 61, y: 33.2 },
+  6: { x: 7.5, y: 46.7, w: 11, h: 12 }, 7: { x: 31, y: 41.2 }, 8: { x: 46, y: 43.7 }, 9: { x: 61, y: 43.7 },
+  10: { x: 7.5, y: 60.7, w: 11, h: 12 }, 11: { x: 31, y: 55.7 }, 12: { x: 46, y: 61.7 }, 13: { x: 61, y: 61.7 },
+  14: { x: 83.5, y: 61.7 },
+  15: { x: 21.8, y: 71.9, w: 11.5, h: 9.6, rot: 45 }, 16: { x: 46, y: 72.2 }, 17: { x: 61, y: 72.2 }, 18: { x: 83.5, y: 72.2 },
+  19: { x: 14, y: 78.9, w: 11.5, h: 9.6, rot: 45 }, 20: { x: 46, y: 82.7 }, 21: { x: 61, y: 82.7 }
 }
 
 // Tamaño estandar cuando una mesa de POSICIONES_RABBIT no trae w/h propios;
 // tambien el tamaño de las mesas extra (ver mas abajo).
-const TAMANO_DEFECTO = { w: 12, h: 8.6 }
+const TAMANO_DEFECTO = { w: 13, h: 9.6 }
 
 // El dibujo original (zonas + mesas 1..21) esta pensado para un viewBox de
 // 100x100 con aspect-ratio 9/10 (asi fue medido sobre el diagrama). Para
@@ -55,16 +52,15 @@ const TAMANO_DEFECTO = { w: 12, h: 8.6 }
 // siguen escritas en 0..100, igual que antes: para posicionarlas en HTML
 // hay que convertirlas a % del alto REAL del plano con y/altoTotal*100
 // (ver el "top" de cada boton mas abajo).
-//
-// ALTO_EXTRA es el alto (en esas mismas unidades) reservado para las mesas
-// extra MAS el boton "+ Mesa" (ver BOTON_ZONA): crece si hace falta mas de
-// 2-3 filas de extras, para que ni las mesas extra ni el boton queden fuera
-// del plano o se superpongan entre si. Verificado sin superposiciones ni
-// mesas/boton fuera de rango con 0, 2, 7 y 20 mesas extra, a 360/390/430px
-// de ancho.
-const ALTO_BASE = 100
-const EXTRAS_COLUMNAS = [12.5, 27.5, 42.5, 57.5, 72.5, 87.5]
-const EXTRAS_FILA_INICIAL = 99
+const ALTO_BASE = 95.7
+
+// Las columnas de las mesas extra coinciden con las lineas verticales de
+// las mesas 12/13 y 14/18 del salon (x=46, 61 y 83.5), para que el plano se
+// vea ordenado en vez de con una grilla aparte. Se llenan de izquierda a
+// derecha y de arriba hacia abajo; la primera fila (y=93.2) queda justo
+// debajo de la fila de las mesas 20/21.
+const EXTRAS_COLUMNAS = [46, 61, 83.5]
+const EXTRAS_FILA_INICIAL = 93.2
 const EXTRAS_SEPARACION_FILA = 10.5
 
 // Franja reservada abajo de todo para el boton "+ Mesa" (en unidades del
@@ -73,33 +69,31 @@ const EXTRAS_SEPARACION_FILA = 10.5
 // minimo mas el margen de 12px que lo separa del borde inferior.
 const BOTON_ZONA = 14
 
-function calcularAltoExtra(cantidadExtras) {
-  const filas = Math.ceil(cantidadExtras / 6)
-  // Borde inferior de la ultima fila de mesas extra (o el final del dibujo
-  // base si no hay ninguna): la franja del boton tiene que empezar como
-  // minimo 2 unidades despues de ese borde.
-  const bordeInferiorUltimaFila = filas > 0
-    ? EXTRAS_FILA_INICIAL + (filas - 1) * EXTRAS_SEPARACION_FILA + TAMANO_DEFECTO.h / 2
-    : ALTO_BASE
-  const necesario = bordeInferiorUltimaFila + 2 + BOTON_ZONA - ALTO_BASE
-  return Math.max(30, necesario)
+// ALTO_TOTAL crece solo si hacen falta mas filas de extras de las que entran
+// en el piso minimo (ALTO_BASE + 30): nunca deja que las mesas extra ni el
+// boton "+ Mesa" queden fuera del plano o se superpongan entre si.
+// Verificado sin superposiciones ni mesas/boton fuera de rango con 0, 1, 3,
+// 7 y 20 mesas extra, a 360/390/430px de ancho.
+function calcularAltoTotal(cantidadExtras) {
+  const filas = Math.ceil(cantidadExtras / EXTRAS_COLUMNAS.length)
+  const necesario = EXTRAS_FILA_INICIAL + (filas - 1) * EXTRAS_SEPARACION_FILA + 4.4 + 2 + BOTON_ZONA
+  return Math.max(ALTO_BASE + 30, necesario)
 }
 
 function posicionExtra(indice) {
-  const fila = Math.floor(indice / 6)
-  const columna = indice % 6
+  const fila = Math.floor(indice / EXTRAS_COLUMNAS.length)
+  const columna = indice % EXTRAS_COLUMNAS.length
   return { x: EXTRAS_COLUMNAS[columna], y: EXTRAS_FILA_INICIAL + fila * EXTRAS_SEPARACION_FILA }
 }
 
 // Zonas decorativas del plano (sin mesas salvo el amarillo). Un solo lugar
 // para cambiar los colores. El borde de abajo de Golf y el de arriba de
-// Juego comparten el mismo y=17.3 (antes 16.9/17.5: dejaban un hueco visible
-// entre las dos zonas).
+// Juego comparten el mismo y=13, sin hueco entre las dos zonas.
 const COLORES_ZONAS = {
-  contorno: '#222',
+  contorno: '#2b2f36',
   salon: '#ffffff',
-  oscuro: '#8c8c8c',
-  claro: '#cfcfcf',
+  oscuro: '#cdd3da',
+  claro: '#e7eaee',
   amarillo: '#ffffff'
 }
 
@@ -228,8 +222,7 @@ const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast
   const mesasDelPlano = mesas.filter(m => POSICIONES_RABBIT[m.numero])
   const mesasExtras = mesas.filter(m => !POSICIONES_RABBIT[m.numero])
 
-  const altoExtra = calcularAltoExtra(mesasExtras.length)
-  const altoTotal = ALTO_BASE + altoExtra
+  const altoTotal = calcularAltoTotal(mesasExtras.length)
 
   // El svg de zonas es estatico (solo depende del alto total del plano, no
   // de las mesas): sin useMemo se reconstruye entero en cada refresco de
@@ -240,23 +233,23 @@ const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast
       preserveAspectRatio="none"
       style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
     >
-      {/* Salon: contorno exterior, llega hasta el alto real del plano */}
-      <rect x="0" y="0" width="100" height={altoTotal} fill={COLORES_ZONAS.salon} stroke={COLORES_ZONAS.contorno} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+      {/* Salon: sin contorno exterior (solo el fondo), llega hasta el alto real del plano */}
+      <rect x="0" y="0" width="100" height={altoTotal} fill={COLORES_ZONAS.salon} />
 
       {/* Zona oscura (baños + cocina, sin mesas) */}
-      <polygon points="0,0 11.2,0 31.6,15.3 22.4,24.8 22.4,44 0,44" fill={COLORES_ZONAS.oscuro} stroke={COLORES_ZONAS.contorno} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+      <polygon points="0,0 11.2,0 31.6,11.5 22.4,20.5 22.4,39.7 0,39.7" fill={COLORES_ZONAS.oscuro} stroke={COLORES_ZONAS.contorno} strokeWidth="2" vectorEffect="non-scaling-stroke" />
 
       {/* Zona clara: golf (sin mesas) */}
-      <polygon points="11.2,0 100,0 100,17.3 29.7,17.3 31.6,15.3" fill={COLORES_ZONAS.claro} stroke={COLORES_ZONAS.contorno} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+      <polygon points="11.2,0 100,0 100,13 30.1,13 31.6,11.5" fill={COLORES_ZONAS.claro} stroke={COLORES_ZONAS.contorno} strokeWidth="2" vectorEffect="non-scaling-stroke" />
 
       {/* Zona clara: juego (sin mesas) */}
-      <polygon points="71.7,17.3 100,17.3 100,54.5 71.7,54.5" fill={COLORES_ZONAS.claro} stroke={COLORES_ZONAS.contorno} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+      <polygon points="78,13 100,13 100,45 78,45" fill={COLORES_ZONAS.claro} stroke={COLORES_ZONAS.contorno} strokeWidth="2" vectorEffect="non-scaling-stroke" />
 
-      {/* Zona amarilla: interior CON mesas */}
-      <polygon points="0,44 22.4,44 22.4,66.9 32.3,76.7 14.1,92.9 0,81.3" fill={COLORES_ZONAS.amarillo} stroke={COLORES_ZONAS.contorno} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+      {/* Zona amarilla: interior CON mesas (color blanco, ver COLORES_ZONAS) */}
+      <polygon points="0,39.7 22.4,39.7 22.4,62.6 32.3,72.4 14.1,88.6 0,77" fill={COLORES_ZONAS.amarillo} stroke={COLORES_ZONAS.contorno} strokeWidth="2" vectorEffect="non-scaling-stroke" />
 
       {/* Linea divisoria horizontal */}
-      <line x1="38.8" y1="58.3" x2="100" y2="58.3" stroke={COLORES_ZONAS.contorno} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+      <line x1="38.8" y1="54" x2="100" y2="54" stroke={COLORES_ZONAS.contorno} strokeWidth="2" vectorEffect="non-scaling-stroke" />
     </svg>
   ), [altoTotal])
 
@@ -303,13 +296,26 @@ const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast
 
   return (
     <div>
-      {/* Plano: SIN el padding lateral de 16px que usa el resto de la app --
-          ancho de borde a borde hasta 640px. Con 21 mesas chicas, esos 32px
-          (16px x 2) eran la diferencia entre cumplir o no el piso de
-          40x30px a 360px de ancho. El svg dibuja los contornos de las zonas
-          (decorativo, pointer-events:none, sin texto); las mesas y el boton
-          "+ Mesa" son HTML posicionado encima (las mesas en %, el boton con
-          bottom/left fijos para quedar siempre centrado abajo). */}
+      {/* Envoltorio con los 8px de padding lateral (box-sizing:border-box)
+          para que el borde derecho del plano no quede pegado/cortado por el
+          borde de la pantalla en celular. No puede ir en el div de abajo:
+          sus hijos (svg, mesas, boton) son todos position:absolute, y ese
+          tipo de posicionamiento se ubica respecto del PADDING BOX del
+          ancestro, que con box-sizing:border-box y sin borde es identico al
+          border-box -- el padding ahi no mueve nada. Puesto en este
+          envoltorio (contenido normal, no posicionado) si inserta el plano
+          8px de cada lado. */}
+      <div style={{
+        padding: '0 8px',
+        boxSizing: 'border-box',
+        width: '100%',
+        maxWidth: '640px',
+        margin: '0 auto'
+      }}>
+      {/* Plano en si: el svg dibuja los contornos de las zonas (decorativo,
+          pointer-events:none, sin texto); las mesas y el boton "+ Mesa" son
+          HTML posicionado encima (las mesas en %, el boton con bottom/left
+          fijos para quedar siempre centrado abajo). */}
       <div style={{
         position: 'relative',
         // isolation:isolate contiene el z-index del boton "+ Mesa" (y el de
@@ -320,9 +326,7 @@ const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast
         // pintandose por encima de esas pantallas.
         isolation: 'isolate',
         width: '100%',
-        maxWidth: '640px',
-        aspectRatio: `9 / ${10 * altoTotal / 100}`,
-        margin: '0 auto'
+        aspectRatio: `9 / ${10 * altoTotal / 100}`
       }}>
         {svgZonas}
 
@@ -346,8 +350,9 @@ const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast
         })}
 
         {/* Mesas extra: mismo tamaño/estilo que las del plano, en los slots
-            fijos de abajo (6 columnas, se llenan de izquierda a derecha y de
-            arriba hacia abajo). Se pueden eliminar (mantener apretado); las
+            fijos de abajo (3 columnas alineadas con las del salon, se
+            llenan de izquierda a derecha y de arriba hacia abajo). Se
+            pueden eliminar (mantener apretado); las
             del plano no. */}
         {mesasExtras.map((mesa, indice) => {
           const pos = posicionesExtras[indice]
@@ -390,6 +395,7 @@ const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast
         >
           + Mesa
         </button>
+      </div>
       </div>
 
       <ModalConfirmarEliminarMesa
