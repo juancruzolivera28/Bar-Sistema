@@ -64,8 +64,10 @@ export async function initDB() {
   return true
 }
 
-export async function getAll(storeName) {
-  let consulta = supabase.from(storeName).select('*')
+// columnas: opcional, por si una pantalla no necesita todas (por defecto
+// trae todas, igual que antes, asi que las llamadas existentes no cambian).
+export async function getAll(storeName, columnas = '*') {
+  let consulta = supabase.from(storeName).select(columnas)
   if (aplicaRestaurante(storeName)) {
     consulta = consulta.eq('restaurante_id', restauranteIdActivo)
   }

@@ -4,6 +4,7 @@ import { vaciarCache } from './cacheMemoria.js'
 import { supabase } from './db/supabaseClient.js'
 import Mesas from './components/mesas.jsx'
 import MesasGenerico from './components/MesasGenerico.jsx'
+import MesasRabbit from './components/MesasRabbit.jsx'
 import DetalleMesa from './components/DetalleMesa.jsx'
 import Login from './components/Login.jsx'
 import NuevaContrasena from './components/NuevaContrasena.jsx'
@@ -32,6 +33,17 @@ const LS_RESTAURANTE = 'bar_sistema_restaurante_id'
 // IMPORTANTE: verificar que este uuid sea el restaurantes.id real de Vuelos
 // Bar en la base:  select id from restaurantes where nombre = 'Vuelos Bar';
 const RESTAURANTE_ID_VUELOS_BAR = '6b6a9ff9-4a10-4e95-9474-c6feb6a5307f'
+// Mismo caso que Vuelos Bar: Rabbit tiene su propio plano fijo a medida
+// (src/components/MesasRabbit.jsx).
+const RESTAURANTE_ID_RABBIT = '362e62d2-d224-4004-a6ff-6df131f339c3'
+
+// Aislado en una funcion para poder reemplazarlo despues por un dato de la
+// base (por ejemplo restaurantes.layout) sin tocar donde se usa mas abajo.
+function layoutPorRestaurante(id) {
+  if (id === RESTAURANTE_ID_VUELOS_BAR) return Mesas
+  if (id === RESTAURANTE_ID_RABBIT) return MesasRabbit
+  return MesasGenerico
+}
 
 function App() {
   const [toast, setToast] = useState(null)
@@ -253,10 +265,11 @@ function App() {
     }
   }
 
-  // Vuelos Bar usa su plano fijo a medida; el resto, el grid generico.
-  // Ambos son forwardRef con la misma interfaz (props + ref.recargar()),
-  // asi que son intercambiables sin tocar nada mas de App.jsx.
-  const ComponenteMesas = restauranteId === RESTAURANTE_ID_VUELOS_BAR ? Mesas : MesasGenerico
+  // Vuelos Bar y Rabbit usan su plano fijo a medida; el resto, el grid
+  // generico. Los tres son forwardRef con la misma interfaz (props +
+  // ref.recargar()), asi que son intercambiables sin tocar nada mas de
+  // App.jsx.
+  const ComponenteMesas = layoutPorRestaurante(restauranteId)
 
   return (
     <>
@@ -334,6 +347,10 @@ function App() {
       </div>
 
       {pantalla === 'mesas' && (
+        // ComponenteMesas siempre es una de las 3 referencias declaradas
+        // arriba (Mesas, MesasRabbit o MesasGenerico), nunca un componente
+        // creado en este render.
+        // eslint-disable-next-line react-hooks/static-components
         <ComponenteMesas
           ref={mesasRef}
           key={mesaSeleccionada ? 'con-mesa' : 'sin-mesa'}
