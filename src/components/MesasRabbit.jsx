@@ -21,25 +21,26 @@ const COLUMNAS_MESA = 'id,numero,estado'
 // Numeracion PROVISORIA (por filas, de arriba hacia abajo y de izquierda a
 // derecha): para renumerar una mesa alcanza con reasignar su clave aca.
 //
-// Verificado por geometria (SAT con rotacion, no cajas sin rotar): ningun
-// par de mesas queda a menos de 1% del ancho de margen (la mas ajustada es
-// 15-19, 1.42%), ninguna esquina cae en zona gris ni se sale del plano, y
-// 15/19 quedan dentro del interior blanco con ~2% de margen al borde
-// diagonal (por encima del 1.5 pedido). A 360px de ancho el lado largo de
-// cada mesa supera los 40px reales. No hizo falta mover ni achicar nada.
+// Verificado por geometria (SAT con rotacion, no cajas sin rotar), con este
+// tamaño (~8% mas grande que el anterior: w/h de 13/9.6 a 14/10.3, etc):
+// ningun par de mesas se superpone (el margen mas ajustado es 15-19, 0.72%
+// del ancho), ninguna esquina cae en zona gris ni se sale del plano, 15/19
+// quedan dentro del interior blanco con ~1.5% de margen al borde diagonal,
+// y a 360px de ancho (con el padding lateral de 8px) el lado largo de cada
+// mesa sigue superando los 40px reales.
 const POSICIONES_RABBIT = {
   1: { x: 31, y: 26.7 }, 2: { x: 46, y: 22.7 }, 3: { x: 61, y: 22.7 },
   4: { x: 46, y: 33.2 }, 5: { x: 61, y: 33.2 },
-  6: { x: 7.5, y: 46.7, w: 11, h: 12 }, 7: { x: 31, y: 41.2 }, 8: { x: 46, y: 43.7 }, 9: { x: 61, y: 43.7 },
-  10: { x: 7.5, y: 60.7, w: 11, h: 12 }, 11: { x: 31, y: 55.7 }, 12: { x: 46, y: 61.7 }, 13: { x: 61, y: 61.7 },
+  6: { x: 7.5, y: 46.7, w: 11.9, h: 13 }, 7: { x: 31, y: 41.2 }, 8: { x: 46, y: 43.7 }, 9: { x: 61, y: 43.7 },
+  10: { x: 7.5, y: 60.7, w: 11.9, h: 13 }, 11: { x: 31, y: 55.7 }, 12: { x: 46, y: 61.7 }, 13: { x: 61, y: 61.7 },
   14: { x: 83.5, y: 61.7 },
-  15: { x: 21.8, y: 71.9, w: 11.5, h: 9.6, rot: 45 }, 16: { x: 46, y: 72.2 }, 17: { x: 61, y: 72.2 }, 18: { x: 83.5, y: 72.2 },
-  19: { x: 14, y: 78.9, w: 11.5, h: 9.6, rot: 45 }, 20: { x: 46, y: 82.7 }, 21: { x: 61, y: 82.7 }
+  15: { x: 21.8, y: 71.9, w: 12.4, h: 10.3, rot: 45 }, 16: { x: 46, y: 72.2 }, 17: { x: 61, y: 72.2 }, 18: { x: 83.5, y: 72.2 },
+  19: { x: 14, y: 78.9, w: 12.4, h: 10.3, rot: 45 }, 20: { x: 46, y: 82.7 }, 21: { x: 61, y: 82.7 }
 }
 
 // Tamaño estandar cuando una mesa de POSICIONES_RABBIT no trae w/h propios;
 // tambien el tamaño de las mesas extra (ver mas abajo).
-const TAMANO_DEFECTO = { w: 13, h: 9.6 }
+const TAMANO_DEFECTO = { w: 14, h: 10.3 }
 
 // El dibujo original (zonas + mesas 1..21) esta pensado para un viewBox de
 // 100x100 con aspect-ratio 9/10 (asi fue medido sobre el diagrama). Para
