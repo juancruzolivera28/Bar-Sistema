@@ -3,7 +3,7 @@ import { supabase } from '../db/supabaseClient.js'
 import { getRestauranteId } from '../db/database.js'
 import { suscribirHistorialInsert, suscribirEstadoConexion, getEstadoConexion } from '../sync.js'
 import { formatearPrecio } from '../formatoMoneda.js'
-import TicketCuenta from './TicketCuenta.jsx'
+import TicketCuenta, { PruebaAnchoTicket } from './TicketCuenta.jsx'
 
 // Intervalo del refresco periodico. El mozo (anon) no recibe los INSERT de
 // historial por Realtime (no tiene SELECT sobre esa tabla: ver
@@ -38,6 +38,12 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
   const [impresos, setImpresos] = useState(() => leerImpresos())
   const [autoImprimir, setAutoImprimir] = useState(() => localStorage.getItem(LS_AUTO_IMPRIMIR) === 'true')
   const [cuentaAImprimir, setCuentaAImprimir] = useState(null)
+  // Prueba de ancho: imprime una regla de caracteres (ver generarReglaAncho
+  // en TicketCuenta.jsx) para contar cuantos entran de verdad por linea en
+  // la impresora real y ajustar la constante COLUMNAS. Reusa el mismo
+  // efecto/flujo de impresion que cuentaAImprimir, distinguido por este
+  // booleano.
+  const [pruebaAncho, setPruebaAncho] = useState(false)
 
   // Refs-espejo: las funciones de abajo las llaman closures viejos (el
   // listener de Realtime y el intervalo de 30s se registran una sola vez, en
@@ -53,6 +59,8 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
   const colaImpresionRef = useRef([])
   const imprimiendoRef = useRef(false)
   const cuentaImprimiendoRef = useRef(null)
+  const pruebaAnchoRef = useRef(false)
+  pruebaAnchoRef.current = pruebaAncho
 
   // mesa_numero viene null si la mesa fue eliminada (cuentas_para_imprimir
   // hace left join): se cae a "Mesa <mesa_id>" para no romper la lista ni
@@ -146,7 +154,7 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
   // quita en alTerminarImprimir (evento afterprint), asi la proxima cuenta
   // calcula el suyo propio sin arrastrar el alto de la anterior.
   useEffect(() => {
-    if (!cuentaAImprimir) return
+    if (!cuentaAImprimir && !pruebaAncho) return
 
     const elTicket = document.querySelector('.ticket-imprimible')
     if (elTicket) {
@@ -164,7 +172,7 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
     }
 
     window.print()
-  }, [cuentaAImprimir])
+  }, [cuentaAImprimir, pruebaAncho])
 
   // Montaje: carga inicial, suscripciones al canal global (sin crear uno
   // propio) y el refresco periodico. Todo se desarma al desmontar (cambiar
@@ -197,6 +205,12 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
       // calcula el suyo (si no se quitara, un @page viejo mas alto podria
       // quedar pisando al de la siguiente cuenta mas corta por un instante).
       document.getElementById('ticket-page-size')?.remove()
+
+      if (pruebaAnchoRef.current) {
+        pruebaAnchoRef.current = false
+        setPruebaAncho(false)
+        return
+      }
 
       const cuenta = cuentaImprimiendoRef.current
       if (cuenta) {
@@ -309,6 +323,31 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
         </span>
       </button>
 
+      <button
+        onClick={() => {
+          if (cuentaAImprimir || pruebaAncho) return
+          setPruebaAncho(true)
+        }}
+        disabled={!!cuentaAImprimir || pruebaAncho}
+        style={{
+          display: 'block',
+          width: '100%',
+          minHeight: '44px',
+          padding: '10px 16px',
+          marginBottom: '16px',
+          backgroundColor: '#f4f4f5',
+          border: '1px solid #e0e0e0',
+          borderRadius: '10px',
+          cursor: (cuentaAImprimir || pruebaAncho) ? 'default' : 'pointer',
+          fontSize: '14px',
+          fontWeight: 'bold',
+          color: '#1a1a1a',
+          opacity: (cuentaAImprimir || pruebaAncho) ? 0.6 : 1
+        }}
+      >
+        Prueba de ancho
+      </button>
+
       {cuentas.length === 0 ? (
         <p style={{ color: '#888' }}>No hay cuentas cerradas en las últimas 24 horas.</p>
       ) : (
@@ -393,6 +432,8 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
           metodoPago={cuentaAImprimir.metodo_pago}
         />
       )}
+
+      {pruebaAncho && <PruebaAnchoTicket />}
     </div>
   )
 }
