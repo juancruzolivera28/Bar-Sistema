@@ -3,6 +3,7 @@ import { supabase } from '../db/supabaseClient.js'
 import { estilos } from './loginEstilos.js'
 
 const LS_RESTAURANTE = 'bar_sistema_restaurante_id'
+const LS_RESTAURANTE_NOMBRE = 'bar_sistema_restaurante_nombre'
 
 // Flujo de mozo: ingresa el codigo del restaurante UNA sola vez. Se valida
 // contra la tabla restaurantes via la funcion buscar_restaurante_por_codigo
@@ -36,6 +37,7 @@ function LoginMozo({ onListo, onVolver }) {
     const rest = Array.isArray(data) ? data[0] : data
     if (!rest) { setError('Código incorrecto.'); return }
     localStorage.setItem(LS_RESTAURANTE, rest.id)
+    if (rest.nombre) localStorage.setItem(LS_RESTAURANTE_NOMBRE, rest.nombre)
     onListo()
   }
 

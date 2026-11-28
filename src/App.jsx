@@ -25,6 +25,7 @@ const CodigoAcceso = lazy(() => import('./components/CodigoAcceso.jsx'))
 const PuestoImpresion = lazy(() => import('./components/PuestoImpresion.jsx'))
 
 const LS_RESTAURANTE = 'bar_sistema_restaurante_id'
+const LS_RESTAURANTE_NOMBRE = 'bar_sistema_restaurante_nombre'
 
 // Caso hardcodeado TEMPORAL: Vuelos Bar tiene un plano fisico a medida
 // (src/components/mesas.jsx). Cualquier otro restaurante usa el grid generico
@@ -146,6 +147,10 @@ function App() {
       if (ridGuardado) {
         fijarRestauranteYLimpiarCache(ridGuardado)
         setRestauranteId(ridGuardado)
+        // Celulares que ya tenian la sesion iniciada antes de que LoginMozo
+        // empezara a guardar el nombre no van a tener esta clave: el "Bar"
+        // de abajo (nombreRestaurante || 'Bar') sigue andando igual que hoy.
+        setNombreRestaurante(localStorage.getItem(LS_RESTAURANTE_NOMBRE) || '')
         setRol('mozo')
         setPantalla('mesas')
       } else {
@@ -259,6 +264,7 @@ function App() {
       // onAuthStateChange dispara aplicarSesion(null)
     } else {
       localStorage.removeItem(LS_RESTAURANTE)
+      localStorage.removeItem(LS_RESTAURANTE_NOMBRE)
       detenerSync()
       fijarRestauranteYLimpiarCache(null)
       setRevalidarSesion(n => n + 1)
