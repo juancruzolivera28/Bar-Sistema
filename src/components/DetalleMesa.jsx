@@ -253,12 +253,45 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     }
   }
 
+  // Contracara de la marca 'ocupada' de agregarProducto: si la mesa quedo sin
+  // pedidos, vuelve a 'libre'. Usa el MISMO mecanismo que al ocuparla (escribir
+  // en la tabla 'mesas' + onActualizarMesa), asi la grilla de mesas y los demas
+  // dispositivos se enteran por Realtime sin recargar.
+  //
+  // NO decide con el estado local: relee los pedidos de la base, porque otro
+  // mozo pudo agregar uno mientras este quitaba el ultimo, y porque el alta
+  // optimista de un item recien agregado puede estar todavia en vuelo (su fila
+  // ya existe en la base aunque local se vea vacio). Si quedan pedidos, no
+  // toca nada.
+  //
+  // getByIndex y actualizar lanzan excepcion si fallan (ver manejarError en
+  // db/database.js), asi que un error de red NUNCA se confunde con "no hay
+  // pedidos": la excepcion sube y la mesa se queda como estaba.
+  async function liberarSiQuedoVacia() {
+    // 'esperando_cuenta' tambien se libera: cualquier estado que no sea
+    // 'libre' y se quede sin pedidos pasa a 'libre'.
+    if (estadoMesa === 'libre') return
+
+    const pedidosReales = await getByIndex('pedidos', 'mesa_id', mesa.id)
+    if (!Array.isArray(pedidosReales) || pedidosReales.length > 0) return
+
+    await actualizar('mesas', { ...mesa, estado: 'libre' })
+    // El reflejo local recien despues del write exitoso: si el write falla, la
+    // mesa no queda "libre" en pantalla y "ocupada" en la base.
+    setEstadoMesa('libre')
+    onActualizarMesa()
+  }
+
   async function quitarProducto(pedido) {
     // Fila todavia optimista: el boton "-" ya deberia estar deshabilitado en el
     // render, pero ademas cortamos aca para no mandar el id temporal a Supabase.
     if (esOptimista(pedido.id)) return
 
     const pedidosPrevios = pedidos
+    // Era la ultima unidad del ultimo renglon: con esto la mesa queda vacia en
+    // pantalla. Solo decide SI hace falta chequear contra la base; quien decide
+    // de verdad si se libera es liberarSiQuedoVacia releyendo los pedidos.
+    const eraElUltimo = pedidosPrevios.length === 1 && pedido.cantidad <= 1
 
     // Update optimista: bajamos la cantidad (o sacamos la fila si llega a 0)
     // antes de tocar Supabase. cargarPedidos() reconcilia despues.
@@ -283,6 +316,34 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     } catch {
       setPedidos(pedidosPrevios)
       onToast(`No se pudo quitar "${pedido.nombre}". La acción no se guardó.`, 'error')
+      // Importante: si el quitar fallo, no se intenta liberar la mesa.
+      return
+    }
+
+    // Fuera del try de arriba a proposito: si liberar fallara, el producto YA
+    // se quito bien y no hay que revertir los pedidos en pantalla.
+    if (eraElUltimo) {
+      try {
+        await liberarSiQuedoVacia()
+      } catch {
+        onToast('Se quitó el producto, pero la mesa siguió marcada como ocupada.', 'error')
+      }
+    }
+  }
+
+  // Salir de la mesa. Si queda vacia y todavia figura ocupada (por ejemplo se
+  // quitaron todos los productos mientras no habia conexion, o quedo asi de
+  // antes de este arreglo), se libera al salir, con el mismo chequeo contra la
+  // base. Solo espera cuando la mesa se ve vacia: con pedidos sale al instante.
+  // Pase lo que pase se vuelve a la grilla (el onVolver del finally): un fallo
+  // al liberar no puede dejar al mozo atrapado en la pantalla de la mesa.
+  async function volver() {
+    try {
+      if (pedidos.length === 0) await liberarSiQuedoVacia()
+    } catch {
+      onToast('No se pudo liberar la mesa. Quedó marcada como ocupada.', 'error')
+    } finally {
+      onVolver()
     }
   }
 
@@ -414,7 +475,7 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     }}>
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: '20px', gap: '12px' }}>
         <button
-          onClick={onVolver}
+          onClick={volver}
           style={{
             background: 'none',
             border: '1px solid #ccc',
