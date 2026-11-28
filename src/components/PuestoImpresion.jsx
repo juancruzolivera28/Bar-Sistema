@@ -11,6 +11,7 @@ import {
   leerAjustesTicket,
   guardarAjustesTicket
 } from '../ticketTexto.js'
+import { calcularDescuentoEfectivo } from '../descuentoEfectivo.js'
 import TicketCuenta from './TicketCuenta.jsx'
 
 const AJUSTES_INICIALES_TICKET = {
@@ -20,14 +21,16 @@ const AJUSTES_INICIALES_TICKET = {
 }
 
 // Cuenta de ejemplo para "Imprimir ticket de prueba": deja calibrar el
-// ancho/margen/renglones finales sin tener que cerrar una cuenta real.
+// ancho/margen/renglones finales sin tener que cerrar una cuenta real. Se
+// imprime como pago en efectivo, asi el ticket de prueba tambien ejercita las
+// lineas de descuento (que son las mas largas del ticket) cuando el
+// restaurante tiene descuento.
 const DETALLE_TICKET_PRUEBA = [
   { nombre: 'Cerveza IPA', cantidad: 2, precio: 1500 },
   { nombre: 'Papas fritas', cantidad: 1, precio: 2200 },
   { nombre: 'Hamburguesa completa', cantidad: 1, precio: 4800 }
 ]
-const TOTAL_TICKET_PRUEBA = DETALLE_TICKET_PRUEBA.reduce((acc, i) => acc + i.precio * i.cantidad, 0)
-const METODO_PAGO_TICKET_PRUEBA = [{ metodo: 'Efectivo', monto: TOTAL_TICKET_PRUEBA }]
+const TOTAL_LISTA_TICKET_PRUEBA = DETALLE_TICKET_PRUEBA.reduce((acc, i) => acc + i.precio * i.cantidad, 0)
 
 function clamp(valor, min, max) {
   return Math.min(max, Math.max(min, valor))
@@ -158,6 +161,12 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
   // guardarAjustesTicket). generarTicketTexto los lee solo de localStorage;
   // este estado es unicamente para que el panel los muestre y los edite.
   const [ajustes, setAjustes] = useState(() => leerAjustesTicket())
+  // Solo para que el ticket de PRUEBA muestre las lineas de descuento (que son
+  // las mas largas) y se pueda calibrar como imprimen. El porcentaje sale de
+  // la funcion SQL descuento_efectivo_pct, igual que en el modal de pago: no
+  // hay ningun numero de descuento escrito en el frontend. Los tickets de
+  // cuentas REALES no usan esto: sus montos vienen de la fila de historial.
+  const [descuentoPct, setDescuentoPct] = useState(null)
 
   // Refs-espejo: las funciones de abajo las llaman closures viejos (el
   // listener de Realtime y el intervalo de 30s se registran una sola vez, en
@@ -198,6 +207,15 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
     guardarAjustesTicket(AJUSTES_INICIALES_TICKET)
     setAjustes(AJUSTES_INICIALES_TICKET)
   }
+
+  // Desglose del ticket de prueba. Si el restaurante no tiene descuento (o no
+  // se pudo leer el porcentaje), descuento queda en 0 y el ticket de prueba
+  // sale sin las lineas de descuento.
+  const ticketPrueba = calcularDescuentoEfectivo({
+    totalLista: TOTAL_LISTA_TICKET_PRUEBA,
+    metodoPago: [{ metodo: 'efectivo', monto: TOTAL_LISTA_TICKET_PRUEBA }],
+    pct: descuentoPct
+  })
 
   // mesa_numero viene null si la mesa fue eliminada (cuentas_para_imprimir
   // hace left join): se cae a "Mesa <mesa_id>" para no romper la lista ni
@@ -375,6 +393,21 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rol])
+
+  // Porcentaje de descuento de este restaurante, solo para el ticket de
+  // prueba (ver ticketPrueba mas arriba). Si falla queda en null y el ticket
+  // de prueba se imprime sin descuento.
+  useEffect(() => {
+    let vivo = true
+    supabase
+      .rpc('descuento_efectivo_pct', { p_restaurante_id: getRestauranteId() })
+      .then(({ data, error }) => {
+        if (!vivo || error) return
+        const pct = Number(data)
+        if (Number.isFinite(pct)) setDescuentoPct(pct)
+      })
+    return () => { vivo = false }
+  }, [])
 
   // Persistencia de preferencias locales. Separado del efecto de arriba para
   // que escribir a localStorage no dependa de cuando se monta la pantalla.
@@ -701,6 +734,11 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
           detalle={cuentaAImprimir.detalle}
           total={cuentaAImprimir.total}
           metodoPago={cuentaAImprimir.metodo_pago}
+          // Vienen de cuentas_para_imprimir. En una cuenta sin descuento
+          // descuento es 0 y el ticket sale igual que siempre.
+          totalLista={cuentaAImprimir.total_lista}
+          descuento={cuentaAImprimir.descuento}
+          descuentoPct={cuentaAImprimir.descuento_pct}
         />
       )}
 
@@ -710,8 +748,11 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
           mesaLabel="Mesa 1"
           fecha={new Date().toISOString()}
           detalle={DETALLE_TICKET_PRUEBA}
-          total={TOTAL_TICKET_PRUEBA}
-          metodoPago={METODO_PAGO_TICKET_PRUEBA}
+          total={ticketPrueba.totalCobrado}
+          metodoPago={[{ metodo: 'efectivo', monto: ticketPrueba.totalCobrado }]}
+          totalLista={TOTAL_LISTA_TICKET_PRUEBA}
+          descuento={ticketPrueba.descuento}
+          descuentoPct={ticketPrueba.pct}
         />
       )}
     </div>

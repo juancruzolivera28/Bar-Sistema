@@ -1,14 +1,74 @@
 import { useState } from 'react'
 import { formatearPrecio } from '../formatoMoneda.js'
+import { calcularDescuentoEfectivo } from '../descuentoEfectivo.js'
 
-function ModalPago({ total, onConfirmar, onCancelar, procesando = false }) {
+// Desglose del descuento por pago 100% en efectivo. Es SOLO informativo: el
+// descuento real lo calcula y lo aplica la RPC cerrar_cuenta del servidor (ver
+// supabase/descuento_efectivo.sql). Por eso muestra los tres numeros juntos
+// -total de lista, descuento y total a cobrar-: lo que el mozo tiene que
+// cobrar es el ultimo.
+function DesgloseDescuento({ titulo, totalLista, descuento, totalCobrado, pct }) {
+  const fila = { display: 'flex', justifyContent: 'space-between', fontSize: '14px' }
+  return (
+    <div style={{
+      backgroundColor: '#e6f4ea',
+      border: '1px solid #bfe3cb',
+      borderRadius: '10px',
+      padding: '12px',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '6px'
+    }}>
+      <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#2a9d5c' }}>
+        {titulo}
+      </div>
+      <div style={fila}>
+        <span style={{ color: '#666' }}>Total de lista</span>
+        <span>{formatearPrecio(totalLista)}</span>
+      </div>
+      <div style={fila}>
+        <span style={{ color: '#666' }}>Descuento {pct}%</span>
+        <span style={{ color: '#2a9d5c' }}>-{formatearPrecio(descuento)}</span>
+      </div>
+      <div style={{ ...fila, fontSize: '16px', fontWeight: 'bold' }}>
+        <span>A cobrar</span>
+        <span>{formatearPrecio(totalCobrado)}</span>
+      </div>
+    </div>
+  )
+}
+
+// descuentoPct viene del servidor (RPC descuento_efectivo_pct, ver
+// DetalleMesa.jsx) y es null mientras no se pudo leer: en ese caso no se
+// muestra ningun descuento y el cierre se hace sin descuento, asi nunca se
+// anuncia algo distinto de lo que se va a cobrar.
+function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuentoPct = null }) {
   const [modo, setModo] = useState(null) // null | 'mixto'
   const [pagos, setPagos] = useState([])
   const [metodoActual, setMetodoActual] = useState('efectivo')
   const [montoActual, setMontoActual] = useState('')
 
   const totalPagado = pagos.reduce((acc, p) => acc + p.monto, 0)
+  // `falta` se sigue midiendo contra el total de LISTA: el mozo arma los pagos
+  // sobre el precio de lista y el descuento lo aplica el servidor al final.
   const falta = total - totalPagado
+
+  // Preview para los botones directos: que pasaria si cobra todo en efectivo.
+  const siPagaEfectivo = calcularDescuentoEfectivo({
+    totalLista: total,
+    metodoPago: [{ metodo: 'efectivo', monto: total }],
+    pct: descuentoPct
+  })
+  // Preview para el modo mixto: aplica solo si lo que armo termina siendo un
+  // unico pago en efectivo (misma regla que el servidor). Abajo se muestra
+  // recien cuando falta === 0, para no anunciar un total a cobrar mientras el
+  // mozo todavia esta cargando pagos (con la cuenta incompleta, lo que hay
+  // armado no es lo que se va a confirmar).
+  const siConfirmaMixto = calcularDescuentoEfectivo({
+    totalLista: total,
+    metodoPago: pagos,
+    pct: descuentoPct
+  })
 
   function pagoDirecto(metodo) {
     onConfirmar([{ metodo, monto: total }])
@@ -67,6 +127,15 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false }) {
 
         {modo === null && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {siPagaEfectivo.aplica && (
+              <DesgloseDescuento
+                titulo="SI PAGA TODO EN EFECTIVO"
+                totalLista={total}
+                descuento={siPagaEfectivo.descuento}
+                totalCobrado={siPagaEfectivo.totalCobrado}
+                pct={siPagaEfectivo.pct}
+              />
+            )}
             {procesando && (
               <div style={{ textAlign: 'center', color: '#666', fontSize: '14px', padding: '4px' }}>
                 Procesando...
@@ -259,6 +328,16 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false }) {
                   </button>
                 </div>
               </div>
+            )}
+
+            {falta === 0 && siConfirmaMixto.aplica && (
+              <DesgloseDescuento
+                titulo="UN SOLO PAGO EN EFECTIVO: LLEVA DESCUENTO"
+                totalLista={total}
+                descuento={siConfirmaMixto.descuento}
+                totalCobrado={siConfirmaMixto.totalCobrado}
+                pct={siConfirmaMixto.pct}
+              />
             )}
 
             <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>

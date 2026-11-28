@@ -113,6 +113,13 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
   // Guard de doble submit del cierre de cuenta: mientras la RPC esta en vuelo,
   // confirmarPago corta al entrar y ModalPago deshabilita sus botones.
   const [cerrando, setCerrando] = useState(false)
+  // Porcentaje de descuento por pago 100% en efectivo de ESTE restaurante.
+  // Sale de la funcion SQL descuento_efectivo_pct, el unico lugar del sistema
+  // donde vive ese numero (ver supabase/descuento_efectivo.sql). Queda en null
+  // si no se pudo leer: en ese caso el modal no muestra descuento y el cierre
+  // se hace sin descuento, asi nunca se le anuncia al mozo un total distinto
+  // del que se va a cobrar.
+  const [descuentoPct, setDescuentoPct] = useState(null)
 
   // Total derivado de pedidos: asi siempre coincide con lo que se ve en la
   // lista. Antes era un useState que seteaba cargarDatos, pero en cada alta
@@ -129,6 +136,21 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
   useEffect(() => {
     cargarPedidos()
   }, [mesa.id, refrescar])
+
+  // Se lee una sola vez por mesa abierta, no en cada apertura del modal: el
+  // porcentaje es fijo y asi el modal no depende de una llamada en el momento
+  // mas sensible (el mozo esperando para cobrar). Si falla queda en null.
+  useEffect(() => {
+    let vivo = true
+    supabase
+      .rpc('descuento_efectivo_pct', { p_restaurante_id: getRestauranteId() })
+      .then(({ data, error }) => {
+        if (!vivo || error) return
+        const pct = Number(data)
+        if (Number.isFinite(pct)) setDescuentoPct(pct)
+      })
+    return () => { vivo = false }
+  }, [mesa.id])
 
   // Catalogo de productos: no cambia durante el armado del pedido, asi que se
   // trae una sola vez (cargarPedidos lo dispara la primera vez, ver abajo) y no
@@ -294,13 +316,22 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     // mostraria "no se pudo cerrar la cuenta" aunque la RPC ya haya tenido
     // exito -- exactamente el bug que esto arregla.
     let errorCierre
+    let resultado
     try {
-      const { error } = await supabase.rpc('cerrar_cuenta', {
+      const { data, error } = await supabase.rpc('cerrar_cuenta', {
         p_mesa_id: mesa.id,
         p_restaurante_id: getRestauranteId(),
-        p_metodo_pago: pagos
+        p_metodo_pago: pagos,
+        // Declara que ESTA version del cliente sabe mostrar el descuento. El
+        // servidor solo descuenta si esto es true, asi un celular con el
+        // bundle viejo en cache (que llama sin este parametro y cae en el
+        // default false) nunca cobra un total distinto del que mostro.
+        // Se manda true solo si se pudo leer el porcentaje: si quedo en null,
+        // el modal no mostro ningun descuento y entonces tampoco se aplica.
+        p_cliente_soporta_descuento: descuentoPct !== null
       })
       errorCierre = error
+      resultado = data
     } catch (err) {
       errorCierre = err
     }
@@ -313,7 +344,13 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
       return
     }
 
-    onToast(`Mesa ${mesa.numero || mesa.nombre} cerrada correctamente`)
+    // El toast informa los numeros que DEVOLVIO EL SERVIDOR, no los del
+    // preview: es la confirmacion de cuanto hay que cobrar de verdad.
+    const descuentoAplicado = Number(resultado?.descuento) || 0
+    const mesaLabel = mesa.numero || mesa.nombre
+    onToast(descuentoAplicado > 0
+      ? `Mesa ${mesaLabel} cerrada. A cobrar ${formatearPrecio(resultado.total)} (descuento ${formatearPrecio(descuentoAplicado)})`
+      : `Mesa ${mesaLabel} cerrada correctamente`)
     setMostrarModalPago(false)
     onActualizarMesa()
     onVolver()
@@ -504,6 +541,7 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
         <ModalPago
           total={total}
           procesando={cerrando}
+          descuentoPct={descuentoPct}
           onConfirmar={confirmarPago}
           onCancelar={() => setMostrarModalPago(false)}
         />
