@@ -11,7 +11,7 @@ import {
   leerAjustesTicket,
   guardarAjustesTicket
 } from '../ticketTexto.js'
-import TicketCuenta, { PruebaAnchoTicket } from './TicketCuenta.jsx'
+import TicketCuenta from './TicketCuenta.jsx'
 
 const AJUSTES_INICIALES_TICKET = {
   columnasPapel: COLUMNAS_PAPEL,
@@ -72,7 +72,7 @@ function PasoAjuste({ etiqueta, valor, min, max, onCambiar }) {
   const estiloBoton = {
     minWidth: '44px',
     minHeight: '44px',
-    border: '1px solid #ccc',
+    border: '1px solid #e0e0e0',
     borderRadius: '8px',
     background: '#fff',
     fontSize: '20px',
@@ -102,7 +102,7 @@ function PasoAjuste({ etiqueta, valor, min, max, onCambiar }) {
             textAlign: 'center',
             fontSize: '16px',
             fontWeight: 'bold',
-            border: '1px solid #ccc',
+            border: '1px solid #e0e0e0',
             borderRadius: '8px',
             color: '#1a1a1a'
           }}
@@ -148,15 +148,10 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
   const [impresos, setImpresos] = useState(() => leerImpresos())
   const [autoImprimir, setAutoImprimir] = useState(() => localStorage.getItem(LS_AUTO_IMPRIMIR) === 'true')
   const [cuentaAImprimir, setCuentaAImprimir] = useState(null)
-  // Prueba de ancho: imprime una regla de caracteres (ver generarReglaAncho
-  // en TicketCuenta.jsx) para contar cuantos entran de verdad por linea en
-  // la impresora real y ajustar la constante COLUMNAS. Reusa el mismo
-  // efecto/flujo de impresion que cuentaAImprimir, distinguido por este
-  // booleano.
-  const [pruebaAncho, setPruebaAncho] = useState(false)
-  // Imprimir ticket de prueba: igual que pruebaAncho, pero con un ticket de
-  // ejemplo completo (generarTicketTexto) para calibrar ancho/margen/
-  // renglones finales sin cerrar una cuenta real.
+  // Imprimir ticket de prueba: igual que cuentaAImprimir, pero con un ticket
+  // de ejemplo completo (generarTicketTexto) para calibrar ancho/margen/
+  // renglones finales sin cerrar una cuenta real. Reusa el mismo efecto/
+  // flujo de impresion, distinguido por este booleano.
   const [pruebaTicket, setPruebaTicket] = useState(false)
   // Ajustes de impresion de esta PC (ancho de papel, ancho de ticket,
   // renglones finales): ver ticketTexto.js (leerAjustesTicket/
@@ -178,8 +173,6 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
   const colaImpresionRef = useRef([])
   const imprimiendoRef = useRef(false)
   const cuentaImprimiendoRef = useRef(null)
-  const pruebaAnchoRef = useRef(false)
-  pruebaAnchoRef.current = pruebaAncho
   const pruebaTicketRef = useRef(false)
   pruebaTicketRef.current = pruebaTicket
 
@@ -298,7 +291,7 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
   // quita en alTerminarImprimir (evento afterprint), asi la proxima cuenta
   // calcula el suyo propio sin arrastrar el alto de la anterior.
   useEffect(() => {
-    if (!cuentaAImprimir && !pruebaAncho && !pruebaTicket) return
+    if (!cuentaAImprimir && !pruebaTicket) return
 
     const elTicket = document.querySelector('.ticket-imprimible')
     if (elTicket) {
@@ -316,7 +309,7 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
     }
 
     window.print()
-  }, [cuentaAImprimir, pruebaAncho, pruebaTicket])
+  }, [cuentaAImprimir, pruebaTicket])
 
   // Montaje: carga inicial, suscripciones al canal global (sin crear uno
   // propio) y el refresco periodico. Todo se desarma al desmontar (cambiar
@@ -349,12 +342,6 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
       // calcula el suyo (si no se quitara, un @page viejo mas alto podria
       // quedar pisando al de la siguiente cuenta mas corta por un instante).
       document.getElementById('ticket-page-size')?.remove()
-
-      if (pruebaAnchoRef.current) {
-        pruebaAnchoRef.current = false
-        setPruebaAncho(false)
-        return
-      }
 
       if (pruebaTicketRef.current) {
         pruebaTicketRef.current = false
@@ -418,199 +405,132 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
       padding: '16px',
       paddingBottom: 'calc(80px + env(safe-area-inset-bottom))'
     }}>
-      <div style={{ display: 'flex', alignItems: 'center', marginBottom: '16px', gap: '12px', flexWrap: 'wrap' }}>
-        <h2 style={{ margin: 0 }}>
-          Puesto de impresión{nuevosIds.size > 0 ? ` (${nuevosIds.size} nueva${nuevosIds.size > 1 ? 's' : ''})` : ''}
-        </h2>
-        <span style={{
-          marginLeft: 'auto',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '6px',
-          fontSize: '13px',
-          fontWeight: 'bold',
-          color: conectado ? '#2a9d5c' : '#c0392b'
-        }}>
-          <span style={{
-            width: '9px', height: '9px', borderRadius: '50%',
-            backgroundColor: conectado ? '#2a9d5c' : '#c0392b', display: 'inline-block'
-          }} />
-          {conectado ? 'Conectado' : 'Desconectado'}
-        </span>
-      </div>
+      <div style={{ maxWidth: '720px', margin: '0 auto' }}>
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: '18px', gap: '10px', flexWrap: 'wrap' }}>
+          <h2 style={{ margin: 0, fontSize: '20px' }}>Puesto de impresión</h2>
 
-      <button
-        onClick={() => setAutoImprimir(a => !a)}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          width: '100%',
-          minHeight: '44px',
-          padding: '10px 16px',
-          marginBottom: '16px',
-          backgroundColor: autoImprimir ? '#e6f4ea' : '#f4f4f5',
-          border: `1px solid ${autoImprimir ? '#2a9d5c' : '#e0e0e0'}`,
-          borderRadius: '10px',
-          cursor: 'pointer',
-          fontSize: '14px',
-          fontWeight: 'bold',
-          color: '#1a1a1a'
-        }}
-      >
-        Imprimir automáticamente
-        <span style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          minHeight: '28px',
-          padding: '2px 10px',
-          borderRadius: '14px',
-          backgroundColor: autoImprimir ? '#2a9d5c' : '#ccc',
-          color: 'white',
-          fontSize: '12px'
-        }}>
-          {autoImprimir ? 'Encendido' : 'Apagado'}
-        </span>
-      </button>
-
-      <button
-        onClick={() => {
-          if (cuentaAImprimir || pruebaAncho || pruebaTicket) return
-          setPruebaAncho(true)
-        }}
-        disabled={!!cuentaAImprimir || pruebaAncho || pruebaTicket}
-        style={{
-          display: 'block',
-          width: '100%',
-          minHeight: '44px',
-          padding: '10px 16px',
-          marginBottom: '16px',
-          backgroundColor: '#f4f4f5',
-          border: '1px solid #e0e0e0',
-          borderRadius: '10px',
-          cursor: (cuentaAImprimir || pruebaAncho || pruebaTicket) ? 'default' : 'pointer',
-          fontSize: '14px',
-          fontWeight: 'bold',
-          color: '#1a1a1a',
-          opacity: (cuentaAImprimir || pruebaAncho || pruebaTicket) ? 0.6 : 1
-        }}
-      >
-        Prueba de ancho
-      </button>
-
-      <div style={{
-        padding: '14px',
-        marginBottom: '16px',
-        backgroundColor: '#f4f4f5',
-        border: '1px solid #e0e0e0',
-        borderRadius: '10px'
-      }}>
-        <h3 style={{ margin: '0 0 12px 0', fontSize: '15px' }}>Ajustes de impresión</h3>
-
-        <div style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '16px',
-          marginBottom: '14px'
-        }}>
-          <PasoAjuste
-            etiqueta="Columnas del papel"
-            valor={ajustes.columnasPapel}
-            min={LIMITES_AJUSTES_TICKET.columnasPapel.min}
-            max={LIMITES_AJUSTES_TICKET.columnasPapel.max}
-            onCambiar={(v) => actualizarAjustes({ columnasPapel: v })}
-          />
-          <PasoAjuste
-            etiqueta="Columnas del ticket"
-            valor={ajustes.columnasTicket}
-            min={LIMITES_AJUSTES_TICKET.columnasTicket.min}
-            max={Math.min(LIMITES_AJUSTES_TICKET.columnasTicket.max, ajustes.columnasPapel)}
-            onCambiar={(v) => actualizarAjustes({ columnasTicket: v })}
-          />
-          <PasoAjuste
-            etiqueta="Renglones finales"
-            valor={ajustes.lineasFinales}
-            min={LIMITES_AJUSTES_TICKET.lineasFinales.min}
-            max={LIMITES_AJUSTES_TICKET.lineasFinales.max}
-            onCambiar={(v) => actualizarAjustes({ lineasFinales: v })}
-          />
-        </div>
-
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={restablecerAjustes}
-            style={{
-              minHeight: '44px',
-              padding: '0 16px',
-              backgroundColor: '#fff',
-              border: '1px solid #ccc',
-              borderRadius: '8px',
-              cursor: 'pointer',
-              fontSize: '14px',
+          {nuevosIds.size > 0 && (
+            <span style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              padding: '2px 10px',
+              borderRadius: '10px',
+              backgroundColor: '#f4f4f5',
+              border: '1px solid #e0e0e0',
+              fontSize: '12px',
               fontWeight: 'bold',
               color: '#1a1a1a'
-            }}
-          >
-            Restablecer valores
-          </button>
+            }}>
+              {nuevosIds.size} nueva{nuevosIds.size > 1 ? 's' : ''}
+            </span>
+          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              if (cuentaAImprimir || pruebaAncho || pruebaTicket) return
-              setPruebaTicket(true)
-            }}
-            disabled={!!cuentaAImprimir || pruebaAncho || pruebaTicket}
-            style={{
-              minHeight: '44px',
-              padding: '0 16px',
-              backgroundColor: '#1a73e8',
-              border: 'none',
-              borderRadius: '8px',
-              cursor: (cuentaAImprimir || pruebaAncho || pruebaTicket) ? 'default' : 'pointer',
-              fontSize: '14px',
-              fontWeight: 'bold',
-              color: 'white',
-              opacity: (cuentaAImprimir || pruebaAncho || pruebaTicket) ? 0.6 : 1
-            }}
-          >
-            Imprimir ticket de prueba
-          </button>
+          <span style={{
+            marginLeft: 'auto',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '3px 10px',
+            borderRadius: '10px',
+            backgroundColor: conectado ? '#e6f4ea' : '#f4f4f5',
+            border: `1px solid ${conectado ? '#bfe3cb' : '#e0e0e0'}`,
+            fontSize: '12px',
+            fontWeight: 'bold',
+            color: conectado ? '#2a9d5c' : '#666'
+          }}>
+            <span style={{
+              width: '8px', height: '8px', borderRadius: '50%',
+              backgroundColor: conectado ? '#2a9d5c' : '#999', display: 'inline-block'
+            }} />
+            {conectado ? 'Conectado' : 'Desconectado'}
+          </span>
         </div>
-      </div>
 
-      {cuentas.length === 0 ? (
-        <p style={{ color: '#888' }}>No hay cuentas cerradas en las últimas 24 horas.</p>
-      ) : (
-        <div>
-          {cuentas.map(cuenta => {
-            const esNueva = nuevosIds.has(cuenta.id)
-            const impresoEn = impresos[cuenta.id]
-            return (
-              <div
-                key={cuenta.id}
-                onClick={() => tocarCuenta(cuenta.id)}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '10px',
-                  padding: '12px 14px',
-                  borderRadius: '10px',
-                  marginBottom: '8px',
-                  backgroundColor: esNueva ? '#fff4e0' : '#f4f4f5',
-                  border: `1px solid ${esNueva ? '#e0a94a' : '#e0e0e0'}`,
-                  cursor: 'pointer'
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
+        <button
+          onClick={() => setAutoImprimir(a => !a)}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            width: '100%',
+            minHeight: '44px',
+            padding: '10px 16px',
+            marginBottom: '6px',
+            backgroundColor: autoImprimir ? '#e6f4ea' : '#f4f4f5',
+            border: `1px solid ${autoImprimir ? '#bfe3cb' : '#e0e0e0'}`,
+            borderRadius: '10px',
+            cursor: 'pointer',
+            fontSize: '14px',
+            fontWeight: 'bold',
+            color: '#1a1a1a'
+          }}
+        >
+          Imprimir automáticamente
+          <span style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            minHeight: '26px',
+            padding: '2px 10px',
+            borderRadius: '10px',
+            backgroundColor: autoImprimir ? '#2a9d5c' : '#ccc',
+            color: 'white',
+            fontSize: '12px'
+          }}>
+            {autoImprimir ? 'Encendido' : 'Apagado'}
+          </span>
+        </button>
+        <p style={{ margin: '0 0 20px 0', fontSize: '12px', color: '#666' }}>
+          Imprime cada cuenta nueva apenas se cierra, sin tocar nada.
+        </p>
+
+        <h3 style={{
+          color: '#666',
+          margin: '0 0 10px 0',
+          fontSize: '12px',
+          fontWeight: '700',
+          textTransform: 'uppercase',
+          letterSpacing: '0.06em'
+        }}>
+          Cuentas cerradas
+        </h3>
+
+        {cuentas.length === 0 ? (
+          <p style={{ color: '#666' }}>Todavía no hay cuentas cerradas en las últimas 24 horas.</p>
+        ) : (
+          <div style={{ marginBottom: '28px' }}>
+            {cuentas.map(cuenta => {
+              const esNueva = nuevosIds.has(cuenta.id)
+              const impresoEn = impresos[cuenta.id]
+              return (
+                <div
+                  key={cuenta.id}
+                  onClick={() => tocarCuenta(cuenta.id)}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
+                    padding: '14px',
+                    borderRadius: '12px',
+                    marginBottom: '8px',
+                    backgroundColor: esNueva ? '#eef5fd' : '#f4f4f5',
+                    border: `1px solid ${esNueva ? '#cfe1f7' : '#e0e0e0'}`,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '10px' }}>
+                    <span style={{ fontWeight: 'bold', fontSize: '15px' }}>{mesaLabelDe(cuenta)}</span>
+                    <span style={{ fontWeight: 'bold', fontSize: '20px' }}>{formatearPrecio(cuenta.total)}</span>
+                  </div>
+
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ fontWeight: 'bold' }}>{mesaLabelDe(cuenta)}</span>
+                    <span style={{ fontSize: '13px', color: '#666' }}>
+                      {new Date(cuenta.fecha).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}
+                    </span>
                     {esNueva && (
                       <span style={{
-                        backgroundColor: '#e07b00',
-                        color: 'white',
+                        backgroundColor: '#eef3fc',
+                        border: '1px solid #b9d2f7',
+                        color: '#1a73e8',
                         borderRadius: '10px',
                         padding: '2px 8px',
                         fontSize: '11px',
@@ -619,40 +539,159 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
                         Nueva
                       </span>
                     )}
+                    {impresoEn && (
+                      <span style={{
+                        backgroundColor: '#e6f4ea',
+                        border: '1px solid #bfe3cb',
+                        color: '#2a9d5c',
+                        borderRadius: '10px',
+                        padding: '2px 8px',
+                        fontSize: '11px',
+                        fontWeight: 'bold'
+                      }}>
+                        Impreso {new Date(impresoEn).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    )}
                   </div>
-                  <div style={{ fontSize: '13px', color: '#666' }}>
-                    {new Date(cuenta.fecha).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}
-                  </div>
-                  {impresoEn && (
-                    <div style={{ fontSize: '12px', color: '#2a9d5c' }}>
-                      Impreso {new Date(impresoEn).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      {(cuenta.metodo_pago || []).map((pago, i) => (
+                        <span key={i} style={{
+                          backgroundColor: '#ffffff',
+                          border: '1px solid #e0e0e0',
+                          borderRadius: '6px',
+                          padding: '3px 10px',
+                          fontSize: '12px',
+                          color: '#666'
+                        }}>
+                          {pago.metodo}
+                        </span>
+                      ))}
                     </div>
-                  )}
+                    <button
+                      onClick={(e) => { e.stopPropagation(); encolarImpresion(cuenta.id) }}
+                      style={impresoEn ? {
+                        minHeight: '44px',
+                        padding: '0 16px',
+                        backgroundColor: '#fff',
+                        color: '#1a73e8',
+                        border: '1px solid #cfe1f7',
+                        borderRadius: '8px',
+                        cursor: 'pointer',
+                        fontSize: '14px',
+                        fontWeight: 'bold'
+                      } : {
+                        minHeight: '44px',
+                        padding: '0 16px',
+                        backgroundColor: '#1a73e8',
+                        color: 'white',
+                        border: 'none',
+                        borderRadius: '8px',
+                        cursor: 'pointer',
+                        fontSize: '14px',
+                        fontWeight: 'bold'
+                      }}
+                    >
+                      {impresoEn ? 'Reimprimir' : 'Imprimir'}
+                    </button>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <span style={{ fontWeight: 'bold' }}>{formatearPrecio(cuenta.total)}</span>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); encolarImpresion(cuenta.id) }}
-                    style={{
-                      minHeight: '44px',
-                      padding: '0 16px',
-                      backgroundColor: '#1a73e8',
-                      color: 'white',
-                      border: 'none',
-                      borderRadius: '8px',
-                      cursor: 'pointer',
-                      fontSize: '14px',
-                      fontWeight: 'bold'
-                    }}
-                  >
-                    Imprimir
-                  </button>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
+              )
+            })}
+          </div>
+        )}
+
+        <details style={{
+          marginBottom: '8px',
+          backgroundColor: '#f4f4f5',
+          border: '1px solid #e0e0e0',
+          borderRadius: '10px',
+          padding: '14px'
+        }}>
+          <summary style={{
+            cursor: 'pointer',
+            fontSize: '15px',
+            fontWeight: 'bold',
+            color: '#1a1a1a'
+          }}>
+            Ajustes de impresión
+          </summary>
+
+          <div style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '16px',
+            marginTop: '14px',
+            marginBottom: '14px'
+          }}>
+            <PasoAjuste
+              etiqueta="Columnas del papel"
+              valor={ajustes.columnasPapel}
+              min={LIMITES_AJUSTES_TICKET.columnasPapel.min}
+              max={LIMITES_AJUSTES_TICKET.columnasPapel.max}
+              onCambiar={(v) => actualizarAjustes({ columnasPapel: v })}
+            />
+            <PasoAjuste
+              etiqueta="Columnas del ticket"
+              valor={ajustes.columnasTicket}
+              min={LIMITES_AJUSTES_TICKET.columnasTicket.min}
+              max={Math.min(LIMITES_AJUSTES_TICKET.columnasTicket.max, ajustes.columnasPapel)}
+              onCambiar={(v) => actualizarAjustes({ columnasTicket: v })}
+            />
+            <PasoAjuste
+              etiqueta="Renglones finales"
+              valor={ajustes.lineasFinales}
+              min={LIMITES_AJUSTES_TICKET.lineasFinales.min}
+              max={LIMITES_AJUSTES_TICKET.lineasFinales.max}
+              onCambiar={(v) => actualizarAjustes({ lineasFinales: v })}
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={restablecerAjustes}
+              style={{
+                minHeight: '44px',
+                padding: '0 16px',
+                backgroundColor: '#fff',
+                border: '1px solid #e0e0e0',
+                borderRadius: '8px',
+                cursor: 'pointer',
+                fontSize: '14px',
+                fontWeight: 'bold',
+                color: '#1a1a1a'
+              }}
+            >
+              Restablecer valores
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (cuentaAImprimir || pruebaTicket) return
+                setPruebaTicket(true)
+              }}
+              disabled={!!cuentaAImprimir || pruebaTicket}
+              style={{
+                minHeight: '44px',
+                padding: '0 16px',
+                backgroundColor: '#1a73e8',
+                border: 'none',
+                borderRadius: '8px',
+                cursor: (cuentaAImprimir || pruebaTicket) ? 'default' : 'pointer',
+                fontSize: '14px',
+                fontWeight: 'bold',
+                color: 'white',
+                opacity: (cuentaAImprimir || pruebaTicket) ? 0.6 : 1
+              }}
+            >
+              Imprimir ticket de prueba
+            </button>
+          </div>
+        </details>
+      </div>
 
       {cuentaAImprimir && (
         <TicketCuenta
@@ -664,8 +703,6 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
           metodoPago={cuentaAImprimir.metodo_pago}
         />
       )}
-
-      {pruebaAncho && <PruebaAnchoTicket />}
 
       {pruebaTicket && (
         <TicketCuenta
