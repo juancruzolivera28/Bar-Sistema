@@ -14,9 +14,9 @@ import { formatearPrecio } from './formatoMoneda.js'
 // bloque quede centrado en el papel en vez de pegado al borde.
 // LINEAS_FINALES: renglones en blanco al final, para que el corte de la
 // impresora no pise el texto del ticket.
-export const COLUMNAS_PAPEL = 42
-export const COLUMNAS_TICKET = 38
-export const LINEAS_FINALES = 7
+export const COLUMNAS_PAPEL = 64
+export const COLUMNAS_TICKET = 60
+export const LINEAS_FINALES = 12
 
 // Espacios de margen a cada lado del contenido para que quede centrado
 // dentro de COLUMNAS_PAPEL (se antepone a CADA linea, ver armarLineasFinales
