@@ -3,7 +3,117 @@ import { supabase } from '../db/supabaseClient.js'
 import { getRestauranteId } from '../db/database.js'
 import { suscribirHistorialInsert, suscribirEstadoConexion, getEstadoConexion } from '../sync.js'
 import { formatearPrecio } from '../formatoMoneda.js'
+import {
+  COLUMNAS_PAPEL,
+  COLUMNAS_TICKET,
+  LINEAS_FINALES,
+  LIMITES_AJUSTES_TICKET,
+  leerAjustesTicket,
+  guardarAjustesTicket
+} from '../ticketTexto.js'
 import TicketCuenta, { PruebaAnchoTicket } from './TicketCuenta.jsx'
+
+const AJUSTES_INICIALES_TICKET = {
+  columnasPapel: COLUMNAS_PAPEL,
+  columnasTicket: COLUMNAS_TICKET,
+  lineasFinales: LINEAS_FINALES
+}
+
+// Cuenta de ejemplo para "Imprimir ticket de prueba": deja calibrar el
+// ancho/margen/renglones finales sin tener que cerrar una cuenta real.
+const DETALLE_TICKET_PRUEBA = [
+  { nombre: 'Cerveza IPA', cantidad: 2, precio: 1500 },
+  { nombre: 'Papas fritas', cantidad: 1, precio: 2200 },
+  { nombre: 'Hamburguesa completa', cantidad: 1, precio: 4800 }
+]
+const TOTAL_TICKET_PRUEBA = DETALLE_TICKET_PRUEBA.reduce((acc, i) => acc + i.precio * i.cantidad, 0)
+const METODO_PAGO_TICKET_PRUEBA = [{ metodo: 'Efectivo', monto: TOTAL_TICKET_PRUEBA }]
+
+function clamp(valor, min, max) {
+  return Math.min(max, Math.max(min, valor))
+}
+
+// Paso numerico generico: campo donde se escribe el valor con el teclado,
+// mas botones "-"/"+" de al menos 44px (requisito tactil), todo acotado a
+// [min, max].
+//
+// El campo lleva su propio estado de texto (en vez de value={valor} directo)
+// para poder borrarlo y escribir un numero nuevo: si se clampeara en cada
+// tecla, un input controlado como este reescribiria el valor viejo apenas
+// el usuario borrara el campo (parseInt('') es NaN) y nunca se podria
+// escribir nada. El clamp/guardado real pasa en confirmar (blur o Enter).
+//
+// Cuando `valor` cambia desde afuera (botones +/-, Restablecer, u otro
+// PasoAjuste recortando columnasTicket), el texto se re-sincroniza durante
+// el render (patron de React para "ajustar estado cuando cambia una prop"),
+// no en un efecto, para no disparar un render en cascada de mas.
+function PasoAjuste({ etiqueta, valor, min, max, onCambiar }) {
+  const [texto, setTexto] = useState(String(valor))
+  const [valorPrevio, setValorPrevio] = useState(valor)
+
+  if (valor !== valorPrevio) {
+    setValorPrevio(valor)
+    setTexto(String(valor))
+  }
+
+  function ajustar(delta) {
+    const siguiente = clamp(valor + delta, min, max)
+    if (siguiente !== valor) onCambiar(siguiente)
+  }
+
+  function confirmar() {
+    const n = parseInt(texto, 10)
+    if (Number.isNaN(n)) { setTexto(String(valor)); return }
+    const acotado = clamp(n, min, max)
+    setTexto(String(acotado))
+    if (acotado !== valor) onCambiar(acotado)
+  }
+
+  const estiloBoton = {
+    minWidth: '44px',
+    minHeight: '44px',
+    border: '1px solid #ccc',
+    borderRadius: '8px',
+    background: '#fff',
+    fontSize: '20px',
+    fontWeight: 'bold',
+    color: '#1a1a1a',
+    cursor: 'pointer'
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+      <span style={{ fontSize: '13px', color: '#666' }}>{etiqueta} ({min}-{max})</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <button type="button" onClick={() => ajustar(-1)} style={estiloBoton} aria-label={`Restar a ${etiqueta}`}>
+          −
+        </button>
+        <input
+          type="number"
+          inputMode="numeric"
+          value={texto}
+          min={min}
+          max={max}
+          onChange={(e) => setTexto(e.target.value)}
+          onBlur={confirmar}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+          style={{
+            width: '72px',
+            minHeight: '44px',
+            textAlign: 'center',
+            fontSize: '16px',
+            fontWeight: 'bold',
+            border: '1px solid #ccc',
+            borderRadius: '8px',
+            color: '#1a1a1a'
+          }}
+        />
+        <button type="button" onClick={() => ajustar(1)} style={estiloBoton} aria-label={`Sumar a ${etiqueta}`}>
+          +
+        </button>
+      </div>
+    </div>
+  )
+}
 
 // Intervalo del refresco periodico. El mozo (anon) no recibe los INSERT de
 // historial por Realtime (no tiene SELECT sobre esa tabla: ver
@@ -44,6 +154,15 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
   // efecto/flujo de impresion que cuentaAImprimir, distinguido por este
   // booleano.
   const [pruebaAncho, setPruebaAncho] = useState(false)
+  // Imprimir ticket de prueba: igual que pruebaAncho, pero con un ticket de
+  // ejemplo completo (generarTicketTexto) para calibrar ancho/margen/
+  // renglones finales sin cerrar una cuenta real.
+  const [pruebaTicket, setPruebaTicket] = useState(false)
+  // Ajustes de impresion de esta PC (ancho de papel, ancho de ticket,
+  // renglones finales): ver ticketTexto.js (leerAjustesTicket/
+  // guardarAjustesTicket). generarTicketTexto los lee solo de localStorage;
+  // este estado es unicamente para que el panel los muestre y los edite.
+  const [ajustes, setAjustes] = useState(() => leerAjustesTicket())
 
   // Refs-espejo: las funciones de abajo las llaman closures viejos (el
   // listener de Realtime y el intervalo de 30s se registran una sola vez, en
@@ -61,6 +180,31 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
   const cuentaImprimiendoRef = useRef(null)
   const pruebaAnchoRef = useRef(false)
   pruebaAnchoRef.current = pruebaAncho
+  const pruebaTicketRef = useRef(false)
+  pruebaTicketRef.current = pruebaTicket
+
+  // Mezcla los cambios con el ajuste vigente, acota cada campo a sus
+  // limites (columnasTicket ademas nunca puede superar la columnasPapel ya
+  // acotada) y persiste en localStorage via guardarAjustesTicket.
+  function actualizarAjustes(cambios) {
+    setAjustes(actual => {
+      const combinado = { ...actual, ...cambios }
+      const { columnasPapel: limPapel, columnasTicket: limTicket, lineasFinales: limLineas } = LIMITES_AJUSTES_TICKET
+
+      const columnasPapel = clamp(combinado.columnasPapel, limPapel.min, limPapel.max)
+      const columnasTicket = clamp(Math.min(combinado.columnasTicket, columnasPapel), limTicket.min, limTicket.max)
+      const lineasFinales = clamp(combinado.lineasFinales, limLineas.min, limLineas.max)
+
+      const nuevo = { columnasPapel, columnasTicket, lineasFinales }
+      guardarAjustesTicket(nuevo)
+      return nuevo
+    })
+  }
+
+  function restablecerAjustes() {
+    guardarAjustesTicket(AJUSTES_INICIALES_TICKET)
+    setAjustes(AJUSTES_INICIALES_TICKET)
+  }
 
   // mesa_numero viene null si la mesa fue eliminada (cuentas_para_imprimir
   // hace left join): se cae a "Mesa <mesa_id>" para no romper la lista ni
@@ -154,7 +298,7 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
   // quita en alTerminarImprimir (evento afterprint), asi la proxima cuenta
   // calcula el suyo propio sin arrastrar el alto de la anterior.
   useEffect(() => {
-    if (!cuentaAImprimir && !pruebaAncho) return
+    if (!cuentaAImprimir && !pruebaAncho && !pruebaTicket) return
 
     const elTicket = document.querySelector('.ticket-imprimible')
     if (elTicket) {
@@ -172,7 +316,7 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
     }
 
     window.print()
-  }, [cuentaAImprimir, pruebaAncho])
+  }, [cuentaAImprimir, pruebaAncho, pruebaTicket])
 
   // Montaje: carga inicial, suscripciones al canal global (sin crear uno
   // propio) y el refresco periodico. Todo se desarma al desmontar (cambiar
@@ -209,6 +353,12 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
       if (pruebaAnchoRef.current) {
         pruebaAnchoRef.current = false
         setPruebaAncho(false)
+        return
+      }
+
+      if (pruebaTicketRef.current) {
+        pruebaTicketRef.current = false
+        setPruebaTicket(false)
         return
       }
 
@@ -325,10 +475,10 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
 
       <button
         onClick={() => {
-          if (cuentaAImprimir || pruebaAncho) return
+          if (cuentaAImprimir || pruebaAncho || pruebaTicket) return
           setPruebaAncho(true)
         }}
-        disabled={!!cuentaAImprimir || pruebaAncho}
+        disabled={!!cuentaAImprimir || pruebaAncho || pruebaTicket}
         style={{
           display: 'block',
           width: '100%',
@@ -338,15 +488,97 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
           backgroundColor: '#f4f4f5',
           border: '1px solid #e0e0e0',
           borderRadius: '10px',
-          cursor: (cuentaAImprimir || pruebaAncho) ? 'default' : 'pointer',
+          cursor: (cuentaAImprimir || pruebaAncho || pruebaTicket) ? 'default' : 'pointer',
           fontSize: '14px',
           fontWeight: 'bold',
           color: '#1a1a1a',
-          opacity: (cuentaAImprimir || pruebaAncho) ? 0.6 : 1
+          opacity: (cuentaAImprimir || pruebaAncho || pruebaTicket) ? 0.6 : 1
         }}
       >
         Prueba de ancho
       </button>
+
+      <div style={{
+        padding: '14px',
+        marginBottom: '16px',
+        backgroundColor: '#f4f4f5',
+        border: '1px solid #e0e0e0',
+        borderRadius: '10px'
+      }}>
+        <h3 style={{ margin: '0 0 12px 0', fontSize: '15px' }}>Ajustes de impresión</h3>
+
+        <div style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '16px',
+          marginBottom: '14px'
+        }}>
+          <PasoAjuste
+            etiqueta="Columnas del papel"
+            valor={ajustes.columnasPapel}
+            min={LIMITES_AJUSTES_TICKET.columnasPapel.min}
+            max={LIMITES_AJUSTES_TICKET.columnasPapel.max}
+            onCambiar={(v) => actualizarAjustes({ columnasPapel: v })}
+          />
+          <PasoAjuste
+            etiqueta="Columnas del ticket"
+            valor={ajustes.columnasTicket}
+            min={LIMITES_AJUSTES_TICKET.columnasTicket.min}
+            max={Math.min(LIMITES_AJUSTES_TICKET.columnasTicket.max, ajustes.columnasPapel)}
+            onCambiar={(v) => actualizarAjustes({ columnasTicket: v })}
+          />
+          <PasoAjuste
+            etiqueta="Renglones finales"
+            valor={ajustes.lineasFinales}
+            min={LIMITES_AJUSTES_TICKET.lineasFinales.min}
+            max={LIMITES_AJUSTES_TICKET.lineasFinales.max}
+            onCambiar={(v) => actualizarAjustes({ lineasFinales: v })}
+          />
+        </div>
+
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={restablecerAjustes}
+            style={{
+              minHeight: '44px',
+              padding: '0 16px',
+              backgroundColor: '#fff',
+              border: '1px solid #ccc',
+              borderRadius: '8px',
+              cursor: 'pointer',
+              fontSize: '14px',
+              fontWeight: 'bold',
+              color: '#1a1a1a'
+            }}
+          >
+            Restablecer valores
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (cuentaAImprimir || pruebaAncho || pruebaTicket) return
+              setPruebaTicket(true)
+            }}
+            disabled={!!cuentaAImprimir || pruebaAncho || pruebaTicket}
+            style={{
+              minHeight: '44px',
+              padding: '0 16px',
+              backgroundColor: '#1a73e8',
+              border: 'none',
+              borderRadius: '8px',
+              cursor: (cuentaAImprimir || pruebaAncho || pruebaTicket) ? 'default' : 'pointer',
+              fontSize: '14px',
+              fontWeight: 'bold',
+              color: 'white',
+              opacity: (cuentaAImprimir || pruebaAncho || pruebaTicket) ? 0.6 : 1
+            }}
+          >
+            Imprimir ticket de prueba
+          </button>
+        </div>
+      </div>
 
       {cuentas.length === 0 ? (
         <p style={{ color: '#888' }}>No hay cuentas cerradas en las últimas 24 horas.</p>
@@ -434,6 +666,17 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
       )}
 
       {pruebaAncho && <PruebaAnchoTicket />}
+
+      {pruebaTicket && (
+        <TicketCuenta
+          nombreRestaurante={nombreRestaurante}
+          mesaLabel="Mesa 1"
+          fecha={new Date().toISOString()}
+          detalle={DETALLE_TICKET_PRUEBA}
+          total={TOTAL_TICKET_PRUEBA}
+          metodoPago={METODO_PAGO_TICKET_PRUEBA}
+        />
+      )}
     </div>
   )
 }

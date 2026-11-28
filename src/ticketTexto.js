@@ -14,14 +14,70 @@ import { formatearPrecio } from './formatoMoneda.js'
 // bloque quede centrado en el papel en vez de pegado al borde.
 // LINEAS_FINALES: renglones en blanco al final, para que el corte de la
 // impresora no pise el texto del ticket.
+//
+// Estos tres son los VALORES INICIALES (respaldo): el panel "Ajustes de
+// impresion" de Puesto de impresion (ver PuestoImpresion.jsx) permite
+// pisarlos por PC via localStorage, para calibrar sin tocar codigo. Ver
+// leerAjustesTicket/guardarAjustesTicket mas abajo.
 export const COLUMNAS_PAPEL = 64
 export const COLUMNAS_TICKET = 60
-export const LINEAS_FINALES = 12
+export const LINEAS_FINALES = 14
 
-// Espacios de margen a cada lado del contenido para que quede centrado
-// dentro de COLUMNAS_PAPEL (se antepone a CADA linea, ver armarLineasFinales
-// mas abajo).
-const MARGEN_IZQ = Math.floor((COLUMNAS_PAPEL - COLUMNAS_TICKET) / 2)
+// Limites de los ajustes editables desde la UI (ver PasoAjuste en
+// PuestoImpresion.jsx) y usados tambien para validar lo guardado en
+// localStorage antes de confiar en ello.
+export const LIMITES_AJUSTES_TICKET = {
+  columnasPapel: { min: 30, max: 90 },
+  columnasTicket: { min: 24, max: 88 },
+  lineasFinales: { min: 0, max: 30 }
+}
+
+const LS_AJUSTES_TICKET = 'puesto_impresion_ajustes_ticket'
+
+function esEnteroEnRango(valor, min, max) {
+  return Number.isInteger(valor) && valor >= min && valor <= max
+}
+
+// Lee la preferencia de esta PC (localStorage, nunca se sincroniza con el
+// servidor). Cada campo se valida por separado contra LIMITES_AJUSTES_TICKET
+// y, si no existe o es invalido, se cae al valor inicial de arriba -
+// columnasTicket ademas nunca puede superar la columnasPapel ya resuelta.
+export function leerAjustesTicket() {
+  let guardado
+  try {
+    const crudo = localStorage.getItem(LS_AJUSTES_TICKET)
+    guardado = crudo ? JSON.parse(crudo) : null
+  } catch {
+    guardado = null
+  }
+
+  const { columnasPapel: limPapel, columnasTicket: limTicket, lineasFinales: limLineas } = LIMITES_AJUSTES_TICKET
+
+  const columnasPapel = (guardado && esEnteroEnRango(guardado.columnasPapel, limPapel.min, limPapel.max))
+    ? guardado.columnasPapel
+    : COLUMNAS_PAPEL
+
+  const columnasTicket = (
+    guardado &&
+    esEnteroEnRango(guardado.columnasTicket, limTicket.min, limTicket.max) &&
+    guardado.columnasTicket <= columnasPapel
+  ) ? guardado.columnasTicket : COLUMNAS_TICKET
+
+  const lineasFinales = (guardado && esEnteroEnRango(guardado.lineasFinales, limLineas.min, limLineas.max))
+    ? guardado.lineasFinales
+    : LINEAS_FINALES
+
+  return { columnasPapel, columnasTicket, lineasFinales }
+}
+
+export function guardarAjustesTicket(ajustes) {
+  try {
+    localStorage.setItem(LS_AJUSTES_TICKET, JSON.stringify(ajustes))
+  } catch {
+    // localStorage no disponible (modo privado, cuota llena): el panel
+    // sigue andando, solo no recuerda la preferencia entre recargas.
+  }
+}
 
 // El driver rompe acentos, ñ y signos de apertura: normalize('NFD') separa
 // cada letra de su tilde (incluida la ñ, que se descompone en "n" + tilde
@@ -41,22 +97,22 @@ function precioSinSimbolo(valor) {
   return formatearPrecio(valor).replace('$', '')
 }
 
-function centrar(texto, columnas = COLUMNAS_TICKET) {
+function centrar(texto, columnas) {
   const limpio = quitarDiacriticos(texto)
   if (limpio.length >= columnas) return limpio.slice(0, columnas)
   const espacios = columnas - limpio.length
   return ' '.repeat(Math.floor(espacios / 2)) + limpio
 }
 
-function separador(columnas = COLUMNAS_TICKET) {
+function separador(columnas) {
   return '-'.repeat(columnas)
 }
 
-// Linea generica "izquierda ... derecha" de ancho exacto COLUMNAS_TICKET,
-// para textos cortos que siempre entran junto al valor (TOTAL, un metodo de
+// Linea generica "izquierda ... derecha" de ancho exacto `columnas`, para
+// textos cortos que siempre entran junto al valor (TOTAL, un metodo de
 // pago). Si por algun motivo no entraran, se recorta la izquierda: nunca
 // se pisa el valor de la derecha.
-function filaAlineada(izquierda, derecha, columnas = COLUMNAS_TICKET) {
+function filaAlineada(izquierda, derecha, columnas) {
   const der = quitarDiacriticos(derecha)
   let izq = quitarDiacriticos(izquierda)
   const anchoMaximoIzquierda = Math.max(0, columnas - der.length - 1)
@@ -69,7 +125,7 @@ function filaAlineada(izquierda, derecha, columnas = COLUMNAS_TICKET) {
 // Si el nombre no entra junto al precio en una sola linea, se corta en dos:
 // la primera se lleva el texto que entra, la segunda el resto + el precio,
 // asi el precio nunca queda pisado.
-function filaProducto(cantidad, nombre, subtotal, columnas = COLUMNAS_TICKET) {
+function filaProducto(cantidad, nombre, subtotal, columnas) {
   const izquierdaCompleta = quitarDiacriticos(`${cantidad} x ${nombre}`)
   const derecha = quitarDiacriticos(precioSinSimbolo(subtotal))
   const anchoDisponible = columnas - derecha.length - 1
@@ -90,19 +146,26 @@ function filaProducto(cantidad, nombre, subtotal, columnas = COLUMNAS_TICKET) {
 // Unas lineas pueden traer un '\n' adentro (el wrap de filaProducto a dos
 // lineas): aca se aplanan a lineas fisicas individuales y se le antepone el
 // margen a CADA una, para que el bloque entero quede centrado en el papel.
-function armarLineasFinales(lineas) {
+function armarLineasFinales(lineas, margenIzq) {
   return lineas
     .join('\n')
     .split('\n')
-    .map(linea => ' '.repeat(MARGEN_IZQ) + linea)
+    .map(linea => ' '.repeat(margenIzq) + linea)
     .join('\n')
 }
 
 // Arma el ticket completo como UN SOLO string de lineas de ancho fijo,
 // listo para imprimirse tal cual en un <pre> (ver TicketCuenta.jsx): nada
 // de esto depende de CSS, asi que un driver que solo entiende texto plano
-// lo imprime igual que se ve aca.
+// lo imprime igual que se ve aca. Los anchos/renglones finales se leen de
+// la preferencia de esta PC (leerAjustesTicket), con los valores iniciales
+// de arriba como respaldo.
 export function generarTicketTexto({ nombreRestaurante, mesaLabel, fecha, detalle, total, metodoPago }) {
+  const { columnasPapel, columnasTicket, lineasFinales } = leerAjustesTicket()
+  // Margen a cada lado del contenido para que quede centrado dentro de
+  // columnasPapel, recalculado segun los anchos vigentes.
+  const margenIzq = Math.floor((columnasPapel - columnasTicket) / 2)
+
   const fechaHora = fecha
     ? new Date(fecha).toLocaleString('es-AR', {
         day: '2-digit',
@@ -114,35 +177,35 @@ export function generarTicketTexto({ nombreRestaurante, mesaLabel, fecha, detall
     : ''
 
   const lineas = []
-  lineas.push(centrar(nombreRestaurante || ''))
-  lineas.push(centrar(mesaLabel || ''))
-  lineas.push(centrar(fechaHora))
-  lineas.push(separador())
+  lineas.push(centrar(nombreRestaurante || '', columnasTicket))
+  lineas.push(centrar(mesaLabel || '', columnasTicket))
+  lineas.push(centrar(fechaHora, columnasTicket))
+  lineas.push(separador(columnasTicket))
 
   for (const item of detalle || []) {
     const subtotal = (item.precio || 0) * item.cantidad
-    lineas.push(filaProducto(item.cantidad, item.nombre, subtotal))
+    lineas.push(filaProducto(item.cantidad, item.nombre, subtotal, columnasTicket))
   }
 
-  lineas.push(separador())
-  lineas.push(filaAlineada('TOTAL', precioSinSimbolo(total)))
+  lineas.push(separador(columnasTicket))
+  lineas.push(filaAlineada('TOTAL', precioSinSimbolo(total), columnasTicket))
 
   for (const pago of metodoPago || []) {
-    lineas.push(filaAlineada(pago.metodo, precioSinSimbolo(pago.monto)))
+    lineas.push(filaAlineada(pago.metodo, precioSinSimbolo(pago.monto), columnasTicket))
   }
 
-  lineas.push(centrar('Ticket no fiscal'))
-  lineas.push(centrar('Gracias por su visita'))
+  lineas.push(centrar('Ticket no fiscal', columnasTicket))
+  lineas.push(centrar('Gracias por su visita', columnasTicket))
 
   // Renglones en blanco al final para que el corte no pise el texto. Un
   // renglon realmente vacio lo ignoran algunos drivers (no avanzan papel),
   // asi que cada uno lleva un espacio normal, y el ultimo un "." para
   // garantizar que ese avance final no se recorte.
-  for (let i = 0; i < LINEAS_FINALES; i++) {
-    lineas.push(i === LINEAS_FINALES - 1 ? '.' : ' ')
+  for (let i = 0; i < lineasFinales; i++) {
+    lineas.push(i === lineasFinales - 1 ? '.' : ' ')
   }
 
-  return armarLineasFinales(lineas)
+  return armarLineasFinales(lineas, margenIzq)
 }
 
 // Regla de ancho: 3 lineas de "1234567890" repetido hasta 60 columnas (ver
