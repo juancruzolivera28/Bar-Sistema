@@ -502,16 +502,43 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
 
       {hayCategorias && (
         <>
-          <style>{`.chips-categoria::-webkit-scrollbar { display: none; }`}</style>
+          {/* El scroll horizontal vive en esta hoja de estilos y no en el
+              style inline de abajo porque los estilos inline le ganan a
+              cualquier regla de la hoja: con overflow-x inline, la media
+              query no podria desactivarlo sin un !important.
+
+              En celular (< 768px) queda exactamente como antes: una sola
+              fila que se arrastra con el dedo, con la barra de scroll
+              oculta en los tres motores.
+
+              De 768px para arriba los chips pasan a varias filas y se ven
+              todos. Es una media query de CSS y no un hook con
+              matchMedia a proposito: reacciona sola al cambio de tamaño de
+              la ventana, no agrega estado ni listeners que limpiar al
+              desmontar, y no vuelve a renderizar el componente. */}
+          <style>{`
+            .chips-categoria {
+              overflow-x: auto;
+              scrollbar-width: none;
+              -ms-overflow-style: none;
+              -webkit-overflow-scrolling: touch;
+            }
+            .chips-categoria::-webkit-scrollbar { display: none; }
+            @media (min-width: 768px) {
+              .chips-categoria {
+                flex-wrap: wrap;
+                overflow-x: visible;
+              }
+            }
+          `}</style>
           <div
             className="chips-categoria"
             style={{
               display: 'flex',
+              // gap cubre filas y columnas: al pasar a varias filas en
+              // pantalla ancha, la separacion vertical es la misma que la
+              // horizontal, sin agregar nada.
               gap: '8px',
-              overflowX: 'auto',
-              scrollbarWidth: 'none',
-              msOverflowStyle: 'none',
-              WebkitOverflowScrolling: 'touch',
               marginBottom: '12px',
               paddingBottom: '2px'
             }}
