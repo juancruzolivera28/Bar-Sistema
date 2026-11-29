@@ -18,17 +18,20 @@ const COLUMNAS_MESA = 'id,numero,estado'
 // verticalmente) -- si faltan se usan TAMANO_DEFECTO.w/h; rot opcional en
 // grados para las mesas giradas.
 //
-// Numeracion PROVISORIA (por filas, de arriba hacia abajo y de izquierda a
-// derecha): para renumerar una mesa alcanza con reasignar su clave aca.
+// Numeracion por filas, de arriba hacia abajo y de izquierda a derecha: el
+// numero de cada mesa acompaña el orden en que se leen en el plano. Para
+// renumerar una mesa alcanza con reasignar su clave aca (y renumerarla en la
+// base: el numero que se ve sale de mesas.numero, esto solo dice DONDE se
+// dibuja cada numero).
 //
-// El local saco las 4 mesas que estaban ADENTRO (6, 10, 15 y 19) y las paso
-// a la zona de afuera: ahora siguen las mismas tres columnas que 12/13/14
-// (x = 46, 61 y 83.5) en los lugares libres hacia abajo, sin rotacion y con
-// el tamaño estandar. El resto de las mesas quedo donde estaba y la zona de
-// adentro (el poligono "amarillo" del svg) quedo vacia, sin tocar su dibujo.
+// El local saco las 4 mesas que estaban ADENTRO y las paso a la zona de
+// afuera: son las que hoy llevan los numeros 17, 18, 19 y 20, en las mismas
+// tres columnas que 10/11/12 (x = 46, 61 y 83.5) en los lugares libres hacia
+// abajo. La zona de adentro (el poligono "amarillo" del svg) quedo vacia,
+// sin tocar su dibujo.
 //
-// Ya no hay ninguna mesa rotada ni con tamaño propio, pero w/h/rot siguen
-// soportados mas abajo por si alguna mesa vuelve a necesitarlos.
+// Ninguna mesa esta rotada ni tiene tamaño propio, pero w/h/rot siguen
+// soportados mas abajo por si alguna vuelve a necesitarlos.
 //
 // Verificado por geometria: ningun par de mesas se superpone, ninguna cae en
 // zona gris, en una pared ni fuera del plano, y a 360px de ancho (con el
@@ -37,24 +40,24 @@ const COLUMNAS_MESA = 'id,numero,estado'
 const POSICIONES_RABBIT = {
   1: { x: 31, y: 26.7 }, 2: { x: 46, y: 22.7 }, 3: { x: 61, y: 22.7 },
   4: { x: 46, y: 33.2 }, 5: { x: 61, y: 33.2 },
-  7: { x: 31, y: 41.2 }, 8: { x: 46, y: 43.7 }, 9: { x: 61, y: 43.7 },
-  11: { x: 31, y: 55.7 }, 12: { x: 46, y: 61.7 }, 13: { x: 61, y: 61.7 },
-  14: { x: 83.5, y: 61.7 },
-  16: { x: 46, y: 72.2 }, 17: { x: 61, y: 72.2 }, 18: { x: 83.5, y: 72.2 },
-  20: { x: 46, y: 82.7 },
+  6: { x: 31, y: 41.2 }, 7: { x: 46, y: 43.7 }, 8: { x: 61, y: 43.7 },
+  9: { x: 31, y: 55.7 }, 10: { x: 46, y: 61.7 }, 11: { x: 61, y: 61.7 },
+  12: { x: 83.5, y: 61.7 },
+  13: { x: 46, y: 72.2 }, 14: { x: 61, y: 72.2 }, 15: { x: 83.5, y: 72.2 },
+  16: { x: 46, y: 82.7 },
   // Las 4 que salieron de adentro, alineadas con las columnas y las filas
   // que ya existian (filas cada 10.5: 61.7, 72.2, 82.7, 93.2).
-  6:  { x: 61,   y: 82.7 },   // columna de la 13, debajo de la 17
-  10: { x: 83.5, y: 82.7 },   // columna de la 14, debajo de la 18
-  15: { x: 46,   y: 93.2 },   // columna de la 12, debajo de la 20
-  19: { x: 61,   y: 93.2 }    // columna de la 13, debajo de la 6
+  17: { x: 61,   y: 82.7 },   // columna de la 11, al lado de la 16
+  18: { x: 83.5, y: 82.7 },   // columna de la 12, debajo de la 15
+  19: { x: 46,   y: 93.2 },   // columna de la 10, debajo de la 16
+  20: { x: 61,   y: 93.2 }    // columna de la 11, debajo de la 17
 }
 
 // Tamaño estandar cuando una mesa de POSICIONES_RABBIT no trae w/h propios;
 // tambien el tamaño de las mesas extra (ver mas abajo).
 const TAMANO_DEFECTO = { w: 14, h: 10.3 }
 
-// El dibujo original (zonas + mesas 1..21) esta pensado para un viewBox de
+// El dibujo original (zonas + mesas 1..20) esta pensado para un viewBox de
 // 100x100 con aspect-ratio 9/10 (asi fue medido sobre el diagrama). Para
 // sumarle a Rabbit un espacio liso abajo donde dibujar las mesas extra
 // DENTRO del plano, se agranda el viewBox a 100 x ALTO_TOTAL sin tocar la
@@ -149,7 +152,7 @@ function colorEstado(estado) {
   return '#555'
 }
 
-// Para no redibujar las 21+ mesas en cada refresco de Realtime/intervalo
+// Para no redibujar las 20+ mesas en cada refresco de Realtime/intervalo
 // cuando en realidad no cambio nada: compara por id y estado (en el mismo
 // orden, ya que ambas vienen ordenadas por numero). Si cambio la cantidad
 // de mesas (se agrego/elimino una) o el estado de alguna, SI hay diferencia
