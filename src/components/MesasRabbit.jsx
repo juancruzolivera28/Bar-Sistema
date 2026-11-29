@@ -21,21 +21,33 @@ const COLUMNAS_MESA = 'id,numero,estado'
 // Numeracion PROVISORIA (por filas, de arriba hacia abajo y de izquierda a
 // derecha): para renumerar una mesa alcanza con reasignar su clave aca.
 //
-// Verificado por geometria (SAT con rotacion, no cajas sin rotar), con este
-// tamaño (~8% mas grande que el anterior: w/h de 13/9.6 a 14/10.3, etc):
-// ningun par de mesas se superpone (el margen mas ajustado es 15-19, 0.72%
-// del ancho), ninguna esquina cae en zona gris ni se sale del plano, 15/19
-// quedan dentro del interior blanco con ~1.5% de margen al borde diagonal,
-// y a 360px de ancho (con el padding lateral de 8px) el lado largo de cada
-// mesa sigue superando los 40px reales.
+// El local saco las 4 mesas que estaban ADENTRO (6, 10, 15 y 19) y las paso
+// a la zona de afuera: ahora siguen las mismas tres columnas que 12/13/14
+// (x = 46, 61 y 83.5) en los lugares libres hacia abajo, sin rotacion y con
+// el tamaño estandar. El resto de las mesas quedo donde estaba y la zona de
+// adentro (el poligono "amarillo" del svg) quedo vacia, sin tocar su dibujo.
+//
+// Ya no hay ninguna mesa rotada ni con tamaño propio, pero w/h/rot siguen
+// soportados mas abajo por si alguna mesa vuelve a necesitarlos.
+//
+// Verificado por geometria: ningun par de mesas se superpone, ninguna cae en
+// zona gris, en una pared ni fuera del plano, y a 360px de ancho (con el
+// padding lateral de 8px) cada mesa mide 48.2 x 35.4 px reales, por encima
+// del minimo de 40x30.
 const POSICIONES_RABBIT = {
   1: { x: 31, y: 26.7 }, 2: { x: 46, y: 22.7 }, 3: { x: 61, y: 22.7 },
   4: { x: 46, y: 33.2 }, 5: { x: 61, y: 33.2 },
-  6: { x: 7.5, y: 46.7, w: 11.9, h: 13 }, 7: { x: 31, y: 41.2 }, 8: { x: 46, y: 43.7 }, 9: { x: 61, y: 43.7 },
-  10: { x: 7.5, y: 60.7, w: 11.9, h: 13 }, 11: { x: 31, y: 55.7 }, 12: { x: 46, y: 61.7 }, 13: { x: 61, y: 61.7 },
+  7: { x: 31, y: 41.2 }, 8: { x: 46, y: 43.7 }, 9: { x: 61, y: 43.7 },
+  11: { x: 31, y: 55.7 }, 12: { x: 46, y: 61.7 }, 13: { x: 61, y: 61.7 },
   14: { x: 83.5, y: 61.7 },
-  15: { x: 21.8, y: 71.9, w: 12.4, h: 10.3, rot: 45 }, 16: { x: 46, y: 72.2 }, 17: { x: 61, y: 72.2 }, 18: { x: 83.5, y: 72.2 },
-  19: { x: 14, y: 78.9, w: 12.4, h: 10.3, rot: 45 }, 20: { x: 46, y: 82.7 }, 21: { x: 61, y: 82.7 }
+  16: { x: 46, y: 72.2 }, 17: { x: 61, y: 72.2 }, 18: { x: 83.5, y: 72.2 },
+  20: { x: 46, y: 82.7 },
+  // Las 4 que salieron de adentro, alineadas con las columnas y las filas
+  // que ya existian (filas cada 10.5: 61.7, 72.2, 82.7, 93.2).
+  6:  { x: 61,   y: 82.7 },   // columna de la 13, debajo de la 17
+  10: { x: 83.5, y: 82.7 },   // columna de la 14, debajo de la 18
+  15: { x: 46,   y: 93.2 },   // columna de la 12, debajo de la 20
+  19: { x: 61,   y: 93.2 }    // columna de la 13, debajo de la 6
 }
 
 // Tamaño estandar cuando una mesa de POSICIONES_RABBIT no trae w/h propios;
@@ -59,10 +71,16 @@ const ALTO_BASE = 95.7
 // las mesas 12/13 y 14/18 del salon (x=46, 61 y 83.5), para que el plano se
 // vea ordenado en vez de con una grilla aparte. Se llenan de izquierda a
 // derecha y de arriba hacia abajo; la primera fila (y=93.2) queda justo
-// debajo de la fila de las mesas 20/21.
+// debajo de la fila de las mesas 20 y 6.
 const EXTRAS_COLUMNAS = [46, 61, 83.5]
 const EXTRAS_FILA_INICIAL = 93.2
 const EXTRAS_SEPARACION_FILA = 10.5
+
+// En esa primera fila las dos primeras columnas ya las ocupan las mesas 15 y
+// 19 del plano (ver POSICIONES_RABBIT), asi que la primera mesa extra arranca
+// en la tercera: {x: 83.5, y: 93.2}. Sin este corrimiento, la primera extra
+// se dibujaria encima de la mesa 15.
+const EXTRAS_SLOTS_OCUPADOS = 2
 
 // Franja reservada abajo de todo para el boton "+ Mesa" (en unidades del
 // viewBox, igual que el resto del plano). A 360px de ancho (el breakpoint
@@ -70,20 +88,26 @@ const EXTRAS_SEPARACION_FILA = 10.5
 // minimo mas el margen de 12px que lo separa del borde inferior.
 const BOTON_ZONA = 14
 
-// ALTO_TOTAL crece solo si hacen falta mas filas de extras de las que entran
-// en el piso minimo (ALTO_BASE + 30): nunca deja que las mesas extra ni el
-// boton "+ Mesa" queden fuera del plano o se superpongan entre si.
-// Verificado sin superposiciones ni mesas/boton fuera de rango con 0, 1, 3,
-// 7 y 20 mesas extra, a 360/390/430px de ancho.
+// ALTO_TOTAL crece solo si hacen falta mas filas de las que entran en el
+// piso minimo (ALTO_BASE + 30): nunca deja que las mesas ni el boton
+// "+ Mesa" queden fuera del plano o se superpongan entre si. La fila mas
+// baja se cuenta sobre los slots REALMENTE usados (las mesas 15 y 19 del
+// plano ocupan los dos primeros, ver EXTRAS_SLOTS_OCUPADOS) y se le suma
+// media mesa, 2 de margen y la franja del boton.
+// Verificado sin superposiciones ni mesas/boton fuera de rango con 20, 21,
+// 23 y 30 mesas, a 360/390/430/1366px de ancho.
 function calcularAltoTotal(cantidadExtras) {
-  const filas = Math.ceil(cantidadExtras / EXTRAS_COLUMNAS.length)
-  const necesario = EXTRAS_FILA_INICIAL + (filas - 1) * EXTRAS_SEPARACION_FILA + 4.4 + 2 + BOTON_ZONA
+  const slotsUsados = EXTRAS_SLOTS_OCUPADOS + cantidadExtras
+  const filas = Math.max(1, Math.ceil(slotsUsados / EXTRAS_COLUMNAS.length))
+  const yUltimaFila = EXTRAS_FILA_INICIAL + (filas - 1) * EXTRAS_SEPARACION_FILA
+  const necesario = yUltimaFila + TAMANO_DEFECTO.h / 2 + 2 + BOTON_ZONA
   return Math.max(ALTO_BASE + 30, necesario)
 }
 
 function posicionExtra(indice) {
-  const fila = Math.floor(indice / EXTRAS_COLUMNAS.length)
-  const columna = indice % EXTRAS_COLUMNAS.length
+  const slot = indice + EXTRAS_SLOTS_OCUPADOS
+  const fila = Math.floor(slot / EXTRAS_COLUMNAS.length)
+  const columna = slot % EXTRAS_COLUMNAS.length
   return { x: EXTRAS_COLUMNAS[columna], y: EXTRAS_FILA_INICIAL + fila * EXTRAS_SEPARACION_FILA }
 }
 
@@ -157,8 +181,10 @@ const MesaPlano = memo(function MesaPlano({ id, numero, estado, x, y, w, h, rot,
         backgroundColor: colorEstado(estado)
       }}
     >
-      {/* Contra-rotada para que el numero se lea derecho aunque el boton
-          este girado (mesas 15 y 19). */}
+      {/* Contra-rotada para que el numero se lea derecho si el boton
+          estuviera girado. Hoy ninguna mesa usa rot (las 15 y 19, que eran
+          las unicas rotadas, salieron de adentro), pero el soporte queda
+          por si alguna vuelve a necesitarlo. */}
       <span style={{ display: 'block', transform: `rotate(${-rot}deg)` }}>
         {numero}
       </span>
