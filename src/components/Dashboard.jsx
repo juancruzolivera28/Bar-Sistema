@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef, useCallback, memo } from 'react'
 import { Trash2 } from 'lucide-react'
 import { getAll, getEntreFechas, agregar, eliminar, getRestauranteId } from '../db/database.js'
+import { supabase } from '../db/supabaseClient.js'
 import { leerCache, escribirCache } from '../cacheMemoria.js'
 import { formatearPrecio } from '../formatoMoneda.js'
+import { calcularMesCaja, HORA_CORTE_CAJA, ZONA_CAJA } from '../turnos.js'
 
 const CATEGORIAS = ['Proveedores', 'Sueldos', 'Servicios', 'Alquiler', 'Otros']
 
@@ -15,6 +17,35 @@ function fechaISOHoy() {
 
 function fechaCorta(ms) {
   return new Date(ms).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })
+}
+
+// "2026-11-30" -> "Lun 30/11". La fecha viene de ventas_por_dia como texto
+// plano YYYY-MM-DD, que es un DIA DE CAJA, no un instante: se arma con
+// new Date(a, m, d) (medianoche local) y NO con new Date("2026-11-30"), que
+// el navegador interpreta como UTC y en Argentina mostraria el dia anterior.
+function etiquetaDiaCaja(fechaIso) {
+  const [anio, mes, dia] = fechaIso.split('-').map(Number)
+  const d = new Date(anio, mes - 1, dia)
+  const nombre = d.toLocaleDateString('es-AR', { weekday: 'short' }).replace('.', '')
+  return `${nombre.charAt(0).toUpperCase()}${nombre.slice(1)} ${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}`
+}
+
+// Trae el desglose por dia de caja. Si falla (o si la funcion todavia no esta
+// creada en la base) devuelve lista vacia y lo loguea: el resto del Dashboard
+// tiene que seguir andando igual, como ya hace Resumen con resumen_turno.
+async function cargarVentasPorDia(restauranteId, desde, hasta) {
+  const { data, error } = await supabase.rpc('ventas_por_dia', {
+    p_restaurante_id: restauranteId,
+    p_desde: desde,
+    p_hasta: hasta,
+    p_hora_corte: HORA_CORTE_CAJA,
+    p_zona: ZONA_CAJA
+  })
+  if (error || !data) {
+    console.error('ventas_por_dia:', error)
+    return []
+  }
+  return data
 }
 
 // A nivel de modulo y memoizadas: cada tecla tipeada en el formulario de
@@ -41,6 +72,66 @@ const FilaIngreso = memo(function FilaIngreso({ ingreso, numeroMesa }) {
       <span style={{ fontWeight: 'bold', color: '#2a9d5c' }}>
         {formatearPrecio(ingreso.total)}
       </span>
+    </div>
+  )
+})
+
+// Una fila del desglose por dia de caja. Los montos ya vienen sumados del
+// servidor (ventas_por_dia): aca solo se formatean. Sin barra de color en el
+// borde: mismo estilo claro y de bordes finos que el resto de la pantalla.
+const FilaDia = memo(function FilaDia({ dia }) {
+  const metodos = [
+    ['Efectivo', dia.efectivo],
+    ['Transferencia', dia.transferencia],
+    ['Tarjeta', dia.tarjeta],
+    ['Otros', dia.otros]
+  ].filter(([, monto]) => Number(monto) > 0)
+
+  const cuentas = Number(dia.cuentas) || 0
+  const descuentos = Number(dia.descuentos) || 0
+
+  return (
+    <div style={{
+      backgroundColor: '#ffffff',
+      border: '1px solid #e0e0e0',
+      borderRadius: '10px',
+      padding: '12px 14px'
+    }}>
+      <div style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'baseline',
+        gap: '10px'
+      }}>
+        <span style={{ fontWeight: 'bold', fontSize: '15px' }}>
+          {etiquetaDiaCaja(dia.fecha)}
+        </span>
+        <span style={{ fontWeight: 'bold', fontSize: '20px', color: '#2a9d5c' }}>
+          {formatearPrecio(dia.total)}
+        </span>
+      </div>
+
+      <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>
+        {cuentas} {cuentas === 1 ? 'cuenta' : 'cuentas'}
+        {descuentos > 0 && ` · ${formatearPrecio(descuentos)} en descuentos`}
+      </div>
+
+      {metodos.length > 0 && (
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
+          {metodos.map(([nombre, monto]) => (
+            <span key={nombre} style={{
+              backgroundColor: '#f4f4f5',
+              border: '1px solid #e0e0e0',
+              borderRadius: '6px',
+              padding: '3px 10px',
+              fontSize: '12px',
+              color: '#666'
+            }}>
+              {nombre}: {formatearPrecio(monto)}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   )
 })
@@ -100,6 +191,7 @@ function Dashboard({ refrescar }) {
   const [ingresos, setIngresos] = useState([])
   const [gastos, setGastos] = useState([])
   const [mesasPorId, setMesasPorId] = useState({})
+  const [ventasPorDia, setVentasPorDia] = useState([])
   const [nuevoGasto, setNuevoGasto] = useState(false)
   const [form, setForm] = useState({
     descripcion: '',
@@ -123,15 +215,24 @@ function Dashboard({ refrescar }) {
       setIngresos(cacheado.ingresos)
       setGastos(cacheado.gastos)
       setMesasPorId(cacheado.mesasPorId)
+      setVentasPorDia(cacheado.ventasPorDia ?? [])
     }
 
-    const inicio = new Date(anio, mes, 1).getTime()
-    const fin = new Date(anio, mes + 1, 1).getTime()
+    // Mes de caja: del dia 1 a las 7 al dia 1 del mes siguiente a las 7 (ver
+    // src/turnos.js). Antes era de medianoche a medianoche en la zona del
+    // dispositivo; con esto la suma de los dias de abajo da exactamente el
+    // total del mes, sin que las ventas de la madrugada del dia 1 queden
+    // contadas en dos meses o en ninguno.
+    const { inicio, fin } = calcularMesCaja(anio, mes)
 
-    const [historialMes, gastosMes, todasMesas] = await Promise.all([
+    const [historialMes, gastosMes, todasMesas, porDia] = await Promise.all([
       getEntreFechas('historial', 'fecha', inicio, fin),
       getEntreFechas('gastos', 'fecha', inicio, fin),
-      getAll('mesas')
+      getAll('mesas'),
+      // El desglose por dia lo agrega el servidor: una fila por dia en vez de
+      // una por cuenta, asi no lo puede truncar el tope de filas de PostgREST
+      // (1000 por defecto) como si puede pasarle al historial de arriba.
+      cargarVentasPorDia(restauranteId, inicio, fin)
     ])
 
     const lookup = {}
@@ -143,10 +244,12 @@ function Dashboard({ refrescar }) {
     setMesasPorId(lookup)
     setIngresos(ingresosOrdenados)
     setGastos(gastosOrdenados)
+    setVentasPorDia(porDia)
     escribirCache(restauranteId, 'dashboard', claveMes, {
       ingresos: ingresosOrdenados,
       gastos: gastosOrdenados,
-      mesasPorId: lookup
+      mesasPorId: lookup,
+      ventasPorDia: porDia
     })
   }
 
@@ -412,6 +515,37 @@ function Dashboard({ refrescar }) {
       </div>
 
       {nuevoGasto && formulario}
+
+      {/* Por dia: una fila por dia de caja (de las 7 a las 7, ver
+          src/turnos.js), el mas reciente arriba. Los numeros los agrega el
+          servidor con ventas_por_dia, asi que la suma de estos dias da
+          exactamente el "Total Ganado" de arriba. */}
+      <div style={{
+        backgroundColor: '#f4f4f5', border: '1px solid #e0e0e0',
+        borderRadius: '12px',
+        padding: '16px',
+        marginBottom: '20px'
+      }}>
+        <h3 style={{
+          color: '#666',
+          margin: '0 0 12px 0',
+          fontSize: '12px',
+          fontWeight: '700',
+          textTransform: 'uppercase',
+          letterSpacing: '0.06em'
+        }}>
+          Por día ({ventasPorDia.length})
+        </h3>
+        {ventasPorDia.length === 0 ? (
+          <p style={{ color: '#666', margin: 0 }}>Sin ventas este mes.</p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {ventasPorDia.map((dia) => (
+              <FilaDia key={dia.fecha} dia={dia} />
+            ))}
+          </div>
+        )}
+      </div>
 
       <div style={{
         backgroundColor: '#f4f4f5', border: '1px solid #e0e0e0',

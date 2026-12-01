@@ -3,24 +3,14 @@ import { supabase } from '../db/supabaseClient.js'
 import { getRestauranteId } from '../db/database.js'
 import { leerCache, escribirCache } from '../cacheMemoria.js'
 import { formatearPrecio } from '../formatoMoneda.js'
+import { calcularDiaCaja } from '../turnos.js'
 
 function Resumen() {
-  function calcularTurno() {
-    const ahora = new Date()
-    const hora = ahora.getHours()
-    const inicioTurno = new Date(ahora)
-
-    if (hora < 7) {
-      inicioTurno.setDate(inicioTurno.getDate() - 1)
-    }
-    inicioTurno.setHours(7, 0, 0, 0)
-
-    const finTurno = new Date(inicioTurno)
-    finTurno.setDate(finTurno.getDate() + 1)
-    finTurno.setHours(6, 0, 0, 0)
-
-    return { inicio: inicioTurno.getTime(), fin: finTurno.getTime() }
-  }
+  // El turno es el dia de caja, con la hora de corte que comparte con el
+  // Dashboard (ver src/turnos.js). Antes se calculaba aca mismo y terminaba a
+  // las 6:00 en vez de a las 7:00, asi que las ventas de 6:00 a 7:00 no
+  // entraban en ningun turno: ahora la ventana es continua.
+  const calcularTurno = calcularDiaCaja
 
   const restauranteId = getRestauranteId()
   const claveTurno = calcularTurno().inicio
