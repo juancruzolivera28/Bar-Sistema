@@ -100,6 +100,14 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
   // filas con nombre/precio sin depender del closure de estado, que quedaria
   // viejo cuando lo invoca el callback de iniciarSyncMesa (suscripto una vez).
   const productosRef = useRef([])
+  // Cola de escrituras por producto: producto_id -> promesa de la ultima
+  // escritura encadenada de ESE producto. Dos toques rapidos del mismo producto
+  // ya no corren en paralelo (ver enColaDeProducto): el segundo espera al
+  // primero y recien entonces relee la base, asi nunca deciden los dos
+  // "no existe, inserto" y la mesa termina con dos filas del mismo producto o
+  // con el doble de cantidad. Toques de productos DISTINTOS siguen yendo en
+  // paralelo, cada uno en su propia cola.
+  const colaPorProducto = useRef(new Map())
   // Reflejo local del estado de la mesa. Sirve para el update optimista de
   // "agregar producto" (marcar 'ocupada' sin esperar al servidor) y para su
   // revert. La pantalla de detalle no dibuja el estado de la mesa (eso vive en
@@ -175,6 +183,37 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     setPedidos(pedidosConNombre)
   }
 
+  // Encadena `trabajo` despues de la ultima escritura pendiente de ese producto
+  // y devuelve su resultado (su error, si falla, sube al llamador). En la cola
+  // se guarda una version de la promesa con el error ya tragado, para que un
+  // fallo no corte la cadena y el toque siguiente igual corra. Cuando el
+  // producto se queda sin trabajo pendiente se borra su entrada del Map, asi no
+  // crece mientras la mesa esta abierta.
+  function enColaDeProducto(productoId, trabajo) {
+    const previo = colaPorProducto.current.get(productoId) || Promise.resolve()
+    const resultado = previo.then(trabajo)
+    const cola = resultado.catch(() => {})
+    colaPorProducto.current.set(productoId, cola)
+    cola.then(() => {
+      if (colaPorProducto.current.get(productoId) === cola) {
+        colaPorProducto.current.delete(productoId)
+      }
+    })
+    return resultado
+  }
+
+  // Relee los pedidos de la mesa desde la base y devuelve las filas REALES de
+  // un producto. Es la unica fuente de verdad para decidir INSERT vs UPDATE: el
+  // estado local puede estar viejo, o tener una fila optimista cuya fila real ya
+  // existe en la base. getByIndex lanza si falla (ver manejarError en
+  // db/database.js), asi un error de red nunca se confunde con "no hay fila" y
+  // termina insertando una segunda.
+  async function filasDelProducto(productoId) {
+    const pedidosMesa = await getByIndex('pedidos', 'mesa_id', mesa.id)
+    if (!Array.isArray(pedidosMesa)) return []
+    return pedidosMesa.filter(p => p.producto_id === productoId)
+  }
+
   async function agregarProducto(producto) {
     if (producto.stock <= 0) {
       alert(`${producto.nombre} sin stock.`)
@@ -182,9 +221,9 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     }
 
     // --- Update optimista: reflejamos el alta en pantalla YA, antes de tocar
-    // Supabase. Las escrituras de abajo corren despues y el cargarPedidos()
-    // final reconcilia el estado optimista con el real del servidor.
-    const pedidosPrevios = pedidos
+    // Supabase. Las escrituras de abajo corren despues (serializadas por
+    // producto) y el cargarPedidos() final reconcilia el estado optimista con
+    // el real del servidor.
     const estadoMesaPrevio = estadoMesa
 
     setPedidos(prev => {
@@ -211,31 +250,36 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     })
     if (estadoMesa !== 'ocupada') setEstadoMesa('ocupada')
 
-    // Buscamos el pedido existente en el estado local (ya lo tenemos en
-    // memoria) en vez de un nuevo getByIndex. Solo cuenta si es una fila real:
-    // si es optimista, la escritura de ese click todavia esta en vuelo.
-    const enPedidoLocal = pedidos.find(p => p.producto_id === producto.id)
-    const existenteReal = enPedidoLocal && !esOptimista(enPedidoLocal.id) ? enPedidoLocal : null
-
     try {
-      if (existenteReal) {
-        // Payload explicito con solo columnas reales de 'pedidos' (nombre y
-        // precio son campos que agregamos en el cliente, no columnas).
-        await actualizar('pedidos', {
-          id: existenteReal.id,
-          mesa_id: existenteReal.mesa_id,
-          producto_id: existenteReal.producto_id,
-          cantidad: existenteReal.cantidad + 1,
-          timestamp: Date.now()
-        })
-      } else {
-        await agregar('pedidos', {
-          mesa_id: mesa.id,
-          producto_id: producto.id,
-          cantidad: 1,
-          timestamp: Date.now()
-        })
-      }
+      // INSERT vs UPDATE se decide DENTRO de la cola de este producto y
+      // releyendo la base, no con el estado local: antes, dos toques rapidos
+      // llegaban los dos con `pedidos` viejo (o con la fila todavia optimista),
+      // los dos insertaban, y la mesa quedaba con dos filas del mismo producto
+      // o con el doble de cantidad.
+      await enColaDeProducto(producto.id, async () => {
+        const filas = await filasDelProducto(producto.id)
+        // Si por el bug anterior quedaron varias filas del mismo producto en la
+        // mesa, usamos la primera y NO insertamos otra.
+        const existente = filas[0]
+        if (existente) {
+          // Payload explicito con solo columnas reales de 'pedidos' (nombre y
+          // precio son campos que agregamos en el cliente, no columnas).
+          await actualizar('pedidos', {
+            id: existente.id,
+            mesa_id: existente.mesa_id,
+            producto_id: existente.producto_id,
+            cantidad: (Number(existente.cantidad) || 0) + 1,
+            timestamp: Date.now()
+          })
+        } else {
+          await agregar('pedidos', {
+            mesa_id: mesa.id,
+            producto_id: producto.id,
+            cantidad: 1,
+            timestamp: Date.now()
+          })
+        }
+      })
 
       // Solo tocamos 'mesas' si de verdad venia sin ocupar (primer producto de
       // la sesion). estadoMesaPrevio es el valor de antes del setEstadoMesa.
@@ -245,9 +289,14 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
       onActualizarMesa()
       cargarPedidos()
     } catch {
-      // Revert: volvemos pedidos y el reflejo local de la mesa a como estaban
-      // antes del click. realtime / el intervalo global reconcilian el resto.
-      setPedidos(pedidosPrevios)
+      // Revert puntual: deshacemos solo ESTE +1 en vez de restaurar la foto de
+      // `pedidos` del momento del click. Con la cola, cuando una escritura
+      // falla ya puede haber otros toques aplicados en pantalla, y pisar todo
+      // con la foto vieja borraria tambien los que si se guardaron.
+      setPedidos(prev => prev
+        .map(p => p.producto_id === producto.id ? { ...p, cantidad: p.cantidad - 1 } : p)
+        .filter(p => p.cantidad > 0)
+      )
       setEstadoMesa(estadoMesaPrevio)
       onToast(`No se pudo agregar "${producto.nombre}". La acción no se guardó.`, 'error')
     }
@@ -287,11 +336,10 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     // render, pero ademas cortamos aca para no mandar el id temporal a Supabase.
     if (esOptimista(pedido.id)) return
 
-    const pedidosPrevios = pedidos
     // Era la ultima unidad del ultimo renglon: con esto la mesa queda vacia en
     // pantalla. Solo decide SI hace falta chequear contra la base; quien decide
     // de verdad si se libera es liberarSiQuedoVacia releyendo los pedidos.
-    const eraElUltimo = pedidosPrevios.length === 1 && pedido.cantidad <= 1
+    const eraElUltimo = pedidos.length === 1 && pedido.cantidad <= 1
 
     // Update optimista: bajamos la cantidad (o sacamos la fila si llega a 0)
     // antes de tocar Supabase. cargarPedidos() reconcilia despues.
@@ -301,20 +349,37 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     )
 
     try {
-      if (pedido.cantidad > 1) {
-        await actualizar('pedidos', {
-          id: pedido.id,
-          mesa_id: pedido.mesa_id,
-          producto_id: pedido.producto_id,
-          cantidad: pedido.cantidad - 1,
-          timestamp: Date.now()
-        })
-      } else {
-        await eliminar('pedidos', pedido.id)
-      }
+      // Misma cola y misma relectura que agregarProducto: un "-" nunca decide
+      // con una cantidad vieja ni se cruza con un "+" del mismo producto que
+      // todavia estaba escribiendo.
+      await enColaDeProducto(pedido.producto_id, async () => {
+        const filas = await filasDelProducto(pedido.producto_id)
+        // Si quedaron varias filas del mismo producto, operamos sobre la primera.
+        const fila = filas[0]
+        // Ya no esta en la base (otro dispositivo la quito): nada que hacer.
+        if (!fila) return
+        const cantidadReal = Number(fila.cantidad) || 0
+        if (cantidadReal > 1) {
+          await actualizar('pedidos', {
+            id: fila.id,
+            mesa_id: fila.mesa_id,
+            producto_id: fila.producto_id,
+            cantidad: cantidadReal - 1,
+            timestamp: Date.now()
+          })
+        } else {
+          await eliminar('pedidos', fila.id)
+        }
+      })
       cargarPedidos()
     } catch {
-      setPedidos(pedidosPrevios)
+      // Revert puntual (devolvemos este -1), por lo mismo que en agregarProducto.
+      setPedidos(prev => {
+        if (prev.some(p => p.id === pedido.id)) {
+          return prev.map(p => p.id === pedido.id ? { ...p, cantidad: p.cantidad + 1 } : p)
+        }
+        return [...prev, { ...pedido, cantidad: 1 }]
+      })
       onToast(`No se pudo quitar "${pedido.nombre}". La acción no se guardó.`, 'error')
       // Importante: si el quitar fallo, no se intenta liberar la mesa.
       return
