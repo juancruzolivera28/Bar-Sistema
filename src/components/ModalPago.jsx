@@ -42,7 +42,13 @@ function DesgloseDescuento({ titulo, totalLista, descuento, totalCobrado, pct })
 // DetalleMesa.jsx) y es null mientras no se pudo leer: en ese caso no se
 // muestra ningun descuento y el cierre se hace sin descuento, asi nunca se
 // anuncia algo distinto de lo que se va a cobrar.
-function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuentoPct = null }) {
+//
+// cortesia = true: la mesa es de consumo de los dueños. No hay nada que cobrar,
+// asi que el modal no ofrece metodos de pago ni mixto: solo informa lo
+// consumido y confirma. El metodo "cortesia" con monto 0 es el que espera
+// cerrar_cuenta (que de todas formas lo fuerza del lado del servidor leyendo
+// mesas_cortesia; esto es la interfaz, no la regla).
+function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuentoPct = null, cortesia = false }) {
   const [modo, setModo] = useState(null) // null | 'mixto'
   const [pagos, setPagos] = useState([])
   const [metodoActual, setMetodoActual] = useState('efectivo')
@@ -120,12 +126,85 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuen
         boxShadow: '0 8px 40px rgba(0,0,0,0.2)'
       }}>
 
-        <h3 style={{ margin: '0 0 8px 0', fontSize: '18px' }}>Cerrar cuenta</h3>
+        <h3 style={{ margin: '0 0 8px 0', fontSize: '18px' }}>
+          {cortesia ? 'Consumo de dueños' : 'Cerrar cuenta'}
+        </h3>
         <div style={{ fontSize: '28px', fontWeight: 'bold', marginBottom: '24px' }}>
-          Total: {formatearPrecio(total)}
+          {cortesia ? 'Consumido: ' : 'Total: '}{formatearPrecio(total)}
         </div>
 
-        {modo === null && (
+        {cortesia && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{
+              backgroundColor: '#f4f4f5',
+              border: '1px solid #e0e0e0',
+              borderRadius: '10px',
+              padding: '12px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px'
+            }}>
+              <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666' }}>
+                CONSUMO DE DUEÑOS: SIN COBRO
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}>
+                <span style={{ color: '#666' }}>Valor de lista</span>
+                <span>{formatearPrecio(total)}</span>
+              </div>
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: '16px',
+                fontWeight: 'bold'
+              }}>
+                <span>A cobrar</span>
+                <span>{formatearPrecio(0)}</span>
+              </div>
+            </div>
+            {procesando && (
+              <div style={{ textAlign: 'center', color: '#666', fontSize: '14px', padding: '4px' }}>
+                Procesando...
+              </div>
+            )}
+            <button
+              onClick={() => onConfirmar([{ metodo: 'cortesia', monto: 0 }])}
+              disabled={procesando}
+              style={{
+                backgroundColor: '#2a9d5c',
+                color: 'white',
+                border: 'none',
+                borderRadius: '10px',
+                padding: '16px',
+                fontSize: '15px',
+                fontWeight: 'bold',
+                cursor: procesando ? 'not-allowed' : 'pointer',
+                opacity: procesando ? 0.6 : 1
+              }}
+            >
+              Confirmar consumo
+            </button>
+            <button
+              onClick={onCancelar}
+              disabled={procesando}
+              style={{
+                backgroundColor: 'transparent',
+                color: '#666',
+                border: 'none',
+                minHeight: '44px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '0 10px',
+                fontSize: '14px',
+                cursor: procesando ? 'not-allowed' : 'pointer'
+              }}
+            >
+              Cancelar
+            </button>
+          </div>
+        )}
+
+        {!cortesia && modo === null && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {siPagaEfectivo.aplica && (
               <DesgloseDescuento
@@ -200,7 +279,7 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuen
           </div>
         )}
 
-        {modo === 'mixto' && (
+        {!cortesia && modo === 'mixto' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
 
             <div style={{

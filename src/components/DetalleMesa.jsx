@@ -129,6 +129,15 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
   // del que se va a cobrar.
   const [descuentoPct, setDescuentoPct] = useState(null)
 
+  // Mesa de cortesia: el consumo de los dueños (Boschetti / Pablo). Lo avisa
+  // MesasRabbit al seleccionarla (ver POSICIONES_CORTESIA alla). Solo cambia la
+  // INTERFAZ -- el titulo del boton, el modal y el toast --: que la cuenta se
+  // registre sin cobrar lo decide y lo fuerza cerrar_cuenta del lado del
+  // servidor leyendo mesas_cortesia, no este flag (ver
+  // supabase/mesas_cortesia.sql). Cargar y quitar productos funciona igual que
+  // en cualquier otra mesa.
+  const esCortesia = mesa.cortesia === true
+
   // Total derivado de pedidos: asi siempre coincide con lo que se ve en la
   // lista. Antes era un useState que seteaba cargarDatos, pero en cada alta
   // se disparan varias cargarDatos en paralelo (realtime de pedidos, realtime
@@ -283,8 +292,15 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
 
       // Solo tocamos 'mesas' si de verdad venia sin ocupar (primer producto de
       // la sesion). estadoMesaPrevio es el valor de antes del setEstadoMesa.
+      //
+      // Payload explicito con la clave y SOLO la columna que cambia, en vez de
+      // { ...mesa, estado }. Dos razones: `mesa` trae campos que no son
+      // columnas de 'mesas' (hoy `cortesia`, que lo agrega MesasRabbit) y el
+      // spread los mandaria al UPDATE haciendolo fallar; y ademas asi ocupar
+      // una mesa no reescribe de paso numero/nombre/fija con lo que tenga el
+      // objeto en memoria. Mismo criterio que los payloads de 'pedidos'.
       if (estadoMesaPrevio !== 'ocupada') {
-        await actualizar('mesas', { ...mesa, estado: 'ocupada' })
+        await actualizar('mesas', { id: mesa.id, estado: 'ocupada' })
       }
       onActualizarMesa()
       cargarPedidos()
@@ -324,7 +340,9 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     const pedidosReales = await getByIndex('pedidos', 'mesa_id', mesa.id)
     if (!Array.isArray(pedidosReales) || pedidosReales.length > 0) return
 
-    await actualizar('mesas', { ...mesa, estado: 'libre' })
+    // Payload explicito por lo mismo que en agregarProducto: `mesa` puede
+    // traer campos que no son columnas de 'mesas'.
+    await actualizar('mesas', { id: mesa.id, estado: 'libre' })
     // El reflejo local recien despues del write exitoso: si el write falla, la
     // mesa no queda "libre" en pantalla y "ocupada" en la base.
     setEstadoMesa('libre')
@@ -474,9 +492,21 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     // preview: es la confirmacion de cuanto hay que cobrar de verdad.
     const descuentoAplicado = Number(resultado?.descuento) || 0
     const mesaLabel = mesa.numero || mesa.nombre
-    onToast(descuentoAplicado > 0
-      ? `Mesa ${mesaLabel} cerrada. A cobrar ${formatearPrecio(resultado.total)} (descuento ${formatearPrecio(descuentoAplicado)})`
-      : `Mesa ${mesaLabel} cerrada correctamente`)
+    // Si fue cortesia lo dice el SERVIDOR (lee mesas_cortesia), no el flag
+    // local: asi el aviso coincide con lo que quedo registrado. El ?? es para
+    // un servidor que todavia no tenga la version nueva de cerrar_cuenta, que
+    // no devuelve esta clave.
+    const fueCortesia = resultado?.cortesia ?? esCortesia
+    if (fueCortesia) {
+      // Nunca "a cobrar": no se cobra nada. Se informa el valor de lista de lo
+      // consumido, que es lo que se registra como consumo de dueños.
+      const quien = mesa.nombre || `Mesa ${mesa.numero}`
+      onToast(`Consumo de ${quien} registrado (${formatearPrecio(Number(resultado?.total_lista) || 0)}, sin cobro)`)
+    } else {
+      onToast(descuentoAplicado > 0
+        ? `Mesa ${mesaLabel} cerrada. A cobrar ${formatearPrecio(resultado.total)} (descuento ${formatearPrecio(descuentoAplicado)})`
+        : `Mesa ${mesaLabel} cerrada correctamente`)
+    }
     setMostrarModalPago(false)
     onActualizarMesa()
     onVolver()
@@ -686,7 +716,7 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
             cursor: pedidos.length > 0 ? 'pointer' : 'not-allowed'
           }}
         >
-          Cerrar cuenta
+          {esCortesia ? 'Registrar consumo' : 'Cerrar cuenta'}
         </button>
       </div>
 
@@ -695,6 +725,9 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
           total={total}
           procesando={cerrando}
           descuentoPct={descuentoPct}
+          // Con cortesia el modal no ofrece metodos de pago ni mixto: confirma
+          // el consumo sin cobro y manda [{metodo:'cortesia',monto:0}].
+          cortesia={esCortesia}
           onConfirmar={confirmarPago}
           onCancelar={() => setMostrarModalPago(false)}
         />

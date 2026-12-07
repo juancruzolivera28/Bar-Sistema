@@ -19,6 +19,20 @@ function fechaCorta(ms) {
   return new Date(ms).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })
 }
 
+// Consumo de cortesia de los dueños: no es un ingreso. La marca la pone
+// cerrar_cuenta en la columna historial.cortesia (ver
+// supabase/mesas_cortesia.sql); las ventas de antes de esa columna la tienen en
+// NULL y se leen como venta normal.
+const esCortesia = (fila) => fila.cortesia === true
+
+// Etiqueta de una mesa para el listado de cortesias: las de cortesia tienen
+// nombre (Boschetti / Pablo), el resto se identifica por numero. Si la mesa fue
+// eliminada no hay fila que mirar.
+function etiquetaMesa(mesa) {
+  if (!mesa) return 'Mesa eliminada'
+  return mesa.nombre || `Mesa ${mesa.numero}`
+}
+
 // "2026-11-30" -> "Lun 30/11". La fecha viene de ventas_por_dia como texto
 // plano YYYY-MM-DD, que es un DIA DE CAJA, no un instante: se arma con
 // new Date(a, m, d) (medianoche local) y NO con new Date("2026-11-30"), que
@@ -76,6 +90,33 @@ const FilaIngreso = memo(function FilaIngreso({ ingreso, numeroMesa }) {
   )
 })
 
+// Una fila del listado de auditoria de "Consumo de dueños". Mismo molde que
+// FilaIngreso, pero el monto va en gris y no en verde: es el valor de lista de
+// lo consumido, no plata que entro.
+const FilaCortesia = memo(function FilaCortesia({ cortesia }) {
+  return (
+    <div style={{
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      borderBottom: '1px solid #e0e0e0',
+      padding: '10px 4px'
+    }}>
+      <div>
+        <div style={{ fontSize: '13px', color: '#666' }}>
+          {fechaCorta(cortesia.fecha)}
+        </div>
+        <div style={{ fontSize: '12px', color: '#666', marginTop: '2px' }}>
+          {cortesia.mesa} · sin cobro
+        </div>
+      </div>
+      <span style={{ fontWeight: 'bold', color: '#666' }}>
+        {formatearPrecio(Number(cortesia.total_lista) || 0)}
+      </span>
+    </div>
+  )
+})
+
 // Una fila del desglose por dia de caja. Los montos ya vienen sumados del
 // servidor (ventas_por_dia): aca solo se formatean. Sin barra de color en el
 // borde: mismo estilo claro y de bordes finos que el resto de la pantalla.
@@ -89,6 +130,10 @@ const FilaDia = memo(function FilaDia({ dia }) {
 
   const cuentas = Number(dia.cuentas) || 0
   const descuentos = Number(dia.descuentos) || 0
+  // Consumo de dueños del dia. Si el servidor todavia no tiene la version de
+  // ventas_por_dia con estas claves, quedan en 0 y el chip no se dibuja.
+  const cortesiaTotal = Number(dia.cortesia_total) || 0
+  const cortesiaCuentas = Number(dia.cortesia_cuentas) || 0
 
   return (
     <div style={{
@@ -114,6 +159,7 @@ const FilaDia = memo(function FilaDia({ dia }) {
       <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>
         {cuentas} {cuentas === 1 ? 'cuenta' : 'cuentas'}
         {descuentos > 0 && ` · ${formatearPrecio(descuentos)} en descuentos`}
+        {cortesiaCuentas > 0 && ` · ${formatearPrecio(cortesiaTotal)} de consumo de dueños`}
       </div>
 
       {metodos.length > 0 && (
@@ -192,6 +238,9 @@ function Dashboard({ refrescar }) {
   const [gastos, setGastos] = useState([])
   const [mesasPorId, setMesasPorId] = useState({})
   const [ventasPorDia, setVentasPorDia] = useState([])
+  // Consumo de dueños del mes, separado de ingresos. Cada fila ya trae la
+  // etiqueta de la mesa resuelta (ver cargarDatos).
+  const [cortesias, setCortesias] = useState([])
   const [nuevoGasto, setNuevoGasto] = useState(false)
   const [form, setForm] = useState({
     descripcion: '',
@@ -216,6 +265,9 @@ function Dashboard({ refrescar }) {
       setGastos(cacheado.gastos)
       setMesasPorId(cacheado.mesasPorId)
       setVentasPorDia(cacheado.ventasPorDia ?? [])
+      // ?? [] por si el cache quedo escrito por una version anterior, que no
+      // guardaba esta clave (mismo criterio que ventasPorDia).
+      setCortesias(cacheado.cortesias ?? [])
     }
 
     // Mes de caja: del dia 1 a las 7 al dia 1 del mes siguiente a las 7 (ver
@@ -236,17 +288,33 @@ function Dashboard({ refrescar }) {
     ])
 
     const lookup = {}
-    todasMesas.forEach(m => { lookup[m.id] = m.numero })
+    const mesaPorId = {}
+    todasMesas.forEach(m => {
+      lookup[m.id] = m.numero
+      mesaPorId[m.id] = m
+    })
 
-    const ingresosOrdenados = historialMes.sort((a, b) => b.fecha - a.fecha)
+    const historialOrdenado = historialMes.sort((a, b) => b.fecha - a.fecha)
+    // El consumo de dueños sale de los ingresos y pasa a su propia seccion: no
+    // suma al Total Ganado ni al contador de "Ingresos". Su total cobrado es 0
+    // igual, asi que esto no cambia ningun numero: lo que cambia es que no
+    // aparece como una cuenta cerrada mas.
+    const ingresosOrdenados = historialOrdenado.filter(h => !esCortesia(h))
+    const cortesiasOrdenadas = historialOrdenado
+      .filter(esCortesia)
+      // La etiqueta de la mesa se resuelve aca (y no en el render) para que
+      // tambien quede guardada en el cache.
+      .map(h => ({ ...h, mesa: etiquetaMesa(mesaPorId[h.mesa_id]) }))
     const gastosOrdenados = gastosMes.sort((a, b) => b.fecha - a.fecha)
 
     setMesasPorId(lookup)
     setIngresos(ingresosOrdenados)
+    setCortesias(cortesiasOrdenadas)
     setGastos(gastosOrdenados)
     setVentasPorDia(porDia)
     escribirCache(restauranteId, 'dashboard', claveMes, {
       ingresos: ingresosOrdenados,
+      cortesias: cortesiasOrdenadas,
       gastos: gastosOrdenados,
       mesasPorId: lookup,
       ventasPorDia: porDia
@@ -308,6 +376,15 @@ function Dashboard({ refrescar }) {
   const totalGanado = ingresos.reduce((s, i) => s + i.total, 0)
   const totalGastado = gastos.reduce((s, g) => s + g.monto, 0)
   const neta = totalGanado - totalGastado
+
+  // Consumo de dueños del mes. El monto y la cantidad salen de ventas_por_dia
+  // (lo agrega el servidor) y no de contar las filas de `cortesias`: el
+  // historial crudo lo puede truncar el tope de 1000 filas de PostgREST, los
+  // totales del servidor no. El listado de abajo es de auditoria, no la fuente
+  // del total.
+  const cortesiaMonto = ventasPorDia.reduce((s, d) => s + (Number(d.cortesia_total) || 0), 0)
+  const cortesiaCuentas = ventasPorDia.reduce((s, d) => s + (Number(d.cortesia_cuentas) || 0), 0)
+  const hayCortesias = cortesiaCuentas > 0 || cortesias.length > 0
 
   const nombreMesRaw = new Date(anio, mes, 1)
     .toLocaleDateString('es-AR', { month: 'long', year: 'numeric' })
@@ -546,6 +623,52 @@ function Dashboard({ refrescar }) {
           </div>
         )}
       </div>
+
+      {/* Consumo de dueños: linea aparte, NO es ingreso. El monto es el valor
+          de lista de lo consumido. Solo aparece si hubo consumo este mes. */}
+      {hayCortesias && (
+        <div style={{
+          backgroundColor: '#f4f4f5', border: '1px solid #e0e0e0',
+          borderRadius: '12px',
+          padding: '16px',
+          marginBottom: '20px'
+        }}>
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'baseline',
+            gap: '10px',
+            marginBottom: '4px'
+          }}>
+            <h3 style={{
+              color: '#666',
+              margin: 0,
+              fontSize: '12px',
+              fontWeight: '700',
+              textTransform: 'uppercase',
+              letterSpacing: '0.06em'
+            }}>
+              Consumo de dueños
+            </h3>
+            <span style={{ fontSize: '20px', fontWeight: 'bold', color: '#666' }}>
+              {formatearPrecio(cortesiaMonto)}
+            </span>
+          </div>
+          <div style={{ fontSize: '12px', color: '#666', marginBottom: '12px' }}>
+            {cortesiaCuentas} {cortesiaCuentas === 1 ? 'consumo' : 'consumos'} · valor de
+            lista, sin cobrar (no suma al total ganado)
+          </div>
+          {cortesias.length === 0 ? (
+            <p style={{ color: '#888', margin: 0 }}>Sin detalle disponible.</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              {cortesias.map((cortesia) => (
+                <FilaCortesia key={cortesia.id} cortesia={cortesia} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div style={{
         backgroundColor: '#f4f4f5', border: '1px solid #e0e0e0',

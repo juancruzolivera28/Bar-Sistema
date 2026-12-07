@@ -3,10 +3,11 @@ import { getAll, agregar, eliminar } from '../db/database.js'
 import { useLongPress } from './useLongPress.js'
 import ModalConfirmarEliminarMesa from './ModalConfirmarEliminarMesa.jsx'
 
-// Columnas que carga cargarMesas: MesasRabbit solo usa id/numero/estado (la
-// separacion plano/extra es por POSICIONES_RABBIT, no por "fija"; nombre
-// nunca se muestra aca). Antes traia "*" como el resto de la app.
-const COLUMNAS_MESA = 'id,numero,estado'
+// Columnas que carga cargarMesas: MesasRabbit usa id/numero/estado (la
+// separacion plano/extra es por POSICIONES_RABBIT, no por "fija") y nombre,
+// que es lo que se dibuja en las mesas de cortesia en lugar del numero.
+// Antes traia "*" como el resto de la app.
+const COLUMNAS_MESA = 'id,numero,estado,nombre'
 
 // Plano fijo de Rabbit (analogo a mesas.jsx para Vuelos Bar, pero con su
 // propia forma), medido sobre el diagrama del dueño. Cada mesa: x/y del
@@ -56,6 +57,31 @@ const POSICIONES_RABBIT = {
 // Tamaño estandar cuando una mesa de POSICIONES_RABBIT no trae w/h propios;
 // tambien el tamaño de las mesas extra (ver mas abajo).
 const TAMANO_DEFECTO = { w: 14, h: 10.3 }
+
+// Mesas de cortesia: el consumo de los dueños. Mismo formato que
+// POSICIONES_RABBIT (x/y del centro, w/h en % del ANCHO del plano), pero en un
+// mapa aparte porque se dibujan solo para el dueño, muestran el NOMBRE en vez
+// del numero y no se pueden eliminar.
+//
+// Van en la zona interior (el poligono "amarillo" del svg:
+// 0,39.7 22.4,39.7 22.4,62.6 32.3,72.4 14.1,88.6 0,77), que quedo vacia cuando
+// el local saco de adentro las 4 mesas que hoy son 17..20.
+//
+// Verificado por geometria: con w=20 cada boton ocupa x de 1.2 a 21.2 (dentro
+// del 0..22.4 del rectangulo de esa zona) y 9.27 unidades de alto -- el mismo
+// alto real que todas las demas mesas --, o sea y de 41.9 a 51.1 y de 51.9 a
+// 61.1 (dentro del 39.7..62.6). No se superponen entre si, ni con las mesas
+// 1/6/9 (que estan en x=31), ni con una pared, ni se salen del plano. A 360px
+// de ancho miden 68.8 x 35.4 px reales.
+//
+// w mas ancho que TAMANO_DEFECTO para que entre el nombre: "Boschetti" a 11px
+// necesita ~55px y en 48px (el ancho estandar) no entraria.
+const POSICIONES_CORTESIA = {
+  101: { x: 11.2, y: 46.5, w: 20, h: 10.3 },
+  102: { x: 11.2, y: 56.5, w: 20, h: 10.3 }
+}
+
+const esMesaDeCortesia = (mesa) => Boolean(POSICIONES_CORTESIA[mesa.numero])
 
 // El dibujo original (zonas + mesas 1..20) esta pensado para un viewBox de
 // 100x100 con aspect-ratio 9/10 (asi fue medido sobre el diagrama). Para
@@ -225,7 +251,39 @@ const MesaExtra = memo(function MesaExtra({ id, numero, estado, x, y, altoTotal,
   )
 })
 
-const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast }, ref) {
+// Mesa de cortesia: mismo molde que MesaPlano (memo, props primitivas, mismo
+// estiloBotonMesa y mismo colorEstado, asi el estado se lee igual que en
+// cualquier otra mesa), con tres diferencias:
+//   * muestra el nombre del dueño en vez del numero, con fuente mas chica para
+//     que entre en el ancho del boton;
+//   * no tiene long-press: las cortesias no se eliminan desde la app;
+//   * avisa  cortesia: true  al seleccionarla, para que la pantalla de la mesa
+//     sepa que se registra sin cobrar.
+// El nombre sale de mesas.nombre (lo carga el seed); si faltara, cae al numero
+// para no dibujar un boton vacio.
+const MesaCortesia = memo(function MesaCortesia({ id, numero, estado, nombre, x, y, w, h, altoTotal, onSeleccionar }) {
+  return (
+    <button
+      onClick={() => onSeleccionar({ id, numero, estado, nombre, cortesia: true })}
+      style={{
+        ...estiloBotonMesa,
+        position: 'absolute',
+        left: `${x}%`,
+        top: `${(y / altoTotal) * 100}%`,
+        width: `${w}%`,
+        aspectRatio: `${w} / ${h}`,
+        transform: 'translate(-50%, -50%)',
+        backgroundColor: colorEstado(estado),
+        fontSize: '11px',
+        padding: '0 3px'
+      }}
+    >
+      {nombre || numero}
+    </button>
+  )
+})
+
+const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast, rol }, ref) {
   const [mesas, setMesas] = useState([])
   const [mesaAEliminar, setMesaAEliminar] = useState(null)
 
@@ -243,14 +301,24 @@ const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast
     setMesas(prev => (mesasIguales(prev, todas) ? prev : todas))
   }
 
-  // Las mesas del plano son las que tienen posicion en POSICIONES_RABBIT; el
-  // resto (creadas con "+ Mesa", o cualquier numero fuera del plano) son
-  // extra y se dibujan en el espacio de abajo, ordenadas por numero (mesas
-  // ya viene ordenado por numero desde cargarMesas). No depende de la
-  // columna "fija": una mesa de la base cuyo numero no este en el plano es
-  // extra aunque fija valga 1.
+  // Las mesas del plano son las que tienen posicion en POSICIONES_RABBIT; las
+  // de cortesia, las que la tienen en POSICIONES_CORTESIA; el resto (creadas
+  // con "+ Mesa", o cualquier numero fuera de los dos mapas) son extra y se
+  // dibujan en el espacio de abajo, ordenadas por numero (mesas ya viene
+  // ordenado por numero desde cargarMesas). No depende de la columna "fija":
+  // una mesa de la base cuyo numero no este en el plano es extra aunque fija
+  // valga 1.
   const mesasDelPlano = mesas.filter(m => POSICIONES_RABBIT[m.numero])
-  const mesasExtras = mesas.filter(m => !POSICIONES_RABBIT[m.numero])
+
+  // Las cortesias solo existen para el dueño: si mira el mozo, la lista queda
+  // vacia y no se dibujan en ninguna parte.
+  const mesasCortesia = rol === 'dueno' ? mesas.filter(esMesaDeCortesia) : []
+
+  // Las cortesias quedan FUERA de mesasExtras aunque el que mire sea el mozo.
+  // Eso es lo que hace que no se dibujen abajo del plano, que no corran el
+  // alto total y, sobre todo, que no se puedan eliminar: el long-press vive
+  // solo en MesaExtra.
+  const mesasExtras = mesas.filter(m => !POSICIONES_RABBIT[m.numero] && !esMesaDeCortesia(m))
 
   const altoTotal = calcularAltoTotal(mesasExtras.length)
 
@@ -294,7 +362,10 @@ const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast
   )
 
   async function agregarMesaExtra() {
-    const maxExistente = mesas.length > 0 ? Math.max(...mesas.map(m => m.numero)) : 21
+    // Las cortesias (101, 102) se excluyen del maximo a proposito: si contaran,
+    // la proxima mesa extra saldria numerada 103 en vez de 22.
+    const numerables = mesas.filter(m => !esMesaDeCortesia(m))
+    const maxExistente = numerables.length > 0 ? Math.max(...numerables.map(m => m.numero)) : 21
     const siguiente = Math.max(maxExistente + 1, 22)
     await agregar('mesas', { numero: siguiente, estado: 'libre', nombre: null, fija: 0 })
     cargarMesas()
@@ -373,6 +444,29 @@ const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast
               w={pos.w ?? TAMANO_DEFECTO.w}
               h={pos.h ?? TAMANO_DEFECTO.h}
               rot={pos.rot ?? 0}
+              altoTotal={altoTotal}
+              onSeleccionar={onSeleccionarMesa}
+            />
+          )
+        })}
+
+        {/* Mesas de cortesia (consumo de los dueños): en la zona interior,
+            con el nombre en vez del numero. Solo se renderizan si el que mira
+            es el dueño -- para el mozo mesasCortesia esta vacio. No se pueden
+            eliminar. */}
+        {mesasCortesia.map(mesa => {
+          const pos = POSICIONES_CORTESIA[mesa.numero]
+          return (
+            <MesaCortesia
+              key={mesa.id}
+              id={mesa.id}
+              numero={mesa.numero}
+              estado={mesa.estado}
+              nombre={mesa.nombre}
+              x={pos.x}
+              y={pos.y}
+              w={pos.w ?? TAMANO_DEFECTO.w}
+              h={pos.h ?? TAMANO_DEFECTO.h}
               altoTotal={altoTotal}
               onSeleccionar={onSeleccionarMesa}
             />

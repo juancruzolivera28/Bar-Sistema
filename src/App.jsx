@@ -362,6 +362,10 @@ function App() {
           key={mesaSeleccionada ? 'con-mesa' : 'sin-mesa'}
           onSeleccionarMesa={(mesa) => setMesaSeleccionada(mesa)}
           onToast={mostrarToast}
+          // Lo usa MesasRabbit para dibujar las mesas de cortesia (el consumo
+          // de los dueños) solo cuando el que mira es el dueño. Mesas y
+          // MesasGenerico ignoran la prop.
+          rol={rol}
         />
       )}
 
