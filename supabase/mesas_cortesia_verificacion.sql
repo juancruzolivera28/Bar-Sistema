@@ -3,11 +3,24 @@
 -- ============================================================================
 -- Correr DESPUES de supabase/mesas_cortesia.sql.
 --
--- !!! Pegalo COMPLETO de una sola vez. Termina en ROLLBACK: no guarda nada.
--- !!! Usalo con el restaurante de PRUEBA, no con Rabbit.
+-- CORRE CONTRA RABBIT (362e62d2-d224-4004-a6ff-6df131f339c3), la base de
+-- produccion: no hay restaurante de prueba. Lo que lo hace seguro es que TODO
+-- va dentro de una transaccion que termina en ROLLBACK.
 --
--- ANTES DE CORRER: poner el id del restaurante de prueba en v_rest (abajo).
---   select id, nombre from restaurantes order by nombre;
+-- !!! POR ESO: PEGALO COMPLETO DE UNA SOLA VEZ, con el "rollback;" del final
+-- !!! incluido. Si se ejecutara solo una parte, quedarian guardados en Rabbit
+-- !!! el producto "ZZ PRUEBA CORTESIA", las mesas 9996 y 9997, y una cuenta de
+-- !!! cortesia de prueba en el historial.
+--
+-- Mientras corre no toca ni una fila real: se crea su propio producto, sus dos
+-- mesas y sus propios pedidos, y las ventas que inserta van a marzo de 2030
+-- (ventana vacia, que ademas chequea antes de empezar). El unico rastro que
+-- deja un rollback es que avanzan los contadores de id de productos, mesas,
+-- pedidos e historial: las secuencias no se revierten. Es inofensivo.
+--
+-- Igual conviene correrlo con el bar cerrado: mientras la transaccion esta
+-- abierta toma locks sobre las tablas, y si queda abierta por error (sin
+-- llegar al rollback) puede trabar la app.
 --
 -- QUE VERIFICA
 --   1) Guard de dueño: sin sesion de dueño, cerrar una mesa de cortesia falla.
@@ -27,15 +40,17 @@
 -- cerrar_cuenta exige es_mi_restaurante() para las mesas de cortesia, que usa
 -- auth.uid(). En el SQL editor no hay JWT, asi que el bloque lo simula con
 -- set_config('request.jwt.claims', '{"sub":"<user_id>"}', true) usando el
--- user_id real del dueño del restaurante de prueba. El tercer parametro (true)
--- lo deja acotado a esta transaccion, que ademas se revierte entera.
+-- user_id real del dueño de Rabbit, que lee de la tabla restaurantes (no hay
+-- que escribirlo). El tercer parametro (true) lo deja acotado a esta
+-- transaccion, que ademas se revierte entera.
 -- ============================================================================
 
 begin;
 
 do $prueba$
 declare
-  -- <<<<<<<<<< PONER ACA el id del restaurante de PRUEBA
+  -- Rabbit (produccion). No hace falta cambiarlo: nada de lo que hace este
+  -- bloque sobrevive al rollback del final.
   v_rest uuid := '362e62d2-d224-4004-a6ff-6df131f339c3';
   v_zona text := 'America/Argentina/Buenos_Aires';
 
@@ -72,7 +87,7 @@ begin
   -- 0) Pre-requisitos --------------------------------------------------------
   select r.user_id into v_user from restaurantes r where r.id = v_rest;
   if v_user is null then
-    raise exception 'FALLO: el restaurante % no existe. Pone el id del restaurante de prueba arriba.', v_rest;
+    raise exception 'FALLO: el restaurante % no existe. Revisa el id de v_rest arriba.', v_rest;
   end if;
 
   if to_regclass('public.mesas_cortesia') is null then
@@ -89,13 +104,14 @@ begin
   v_desde := (extract(epoch from (timestamp '2030-03-01 07:00:00' at time zone v_zona)) * 1000)::bigint;
   v_hasta := (extract(epoch from (timestamp '2030-04-01 07:00:00' at time zone v_zona)) * 1000)::bigint;
 
-  -- El mes de prueba tiene que estar vacio, si no las cuentas exactas de abajo
-  -- no valen.
+  -- La ventana de prueba tiene que estar vacia, si no las cuentas exactas de
+  -- abajo no valen. En Rabbit marzo de 2030 no tiene ni va a tener ventas; si
+  -- algun dia las tuviera, este chequeo corta antes de insertar nada.
   if exists (
     select 1 from historial
     where restaurante_id = v_rest and fecha >= v_desde and fecha < v_hasta
   ) then
-    raise exception 'FALLO: el restaurante de prueba ya tiene ventas en marzo 2030. Cambia la ventana del test.';
+    raise exception 'FALLO: el restaurante % ya tiene ventas en marzo 2030. Cambia la ventana del test.', v_rest;
   end if;
 
   -- Producto con precio 1: el total de lista es exactamente la cantidad de
@@ -258,8 +274,8 @@ begin
   -- =========================================================================
   -- (4) Una venta normal sigue andando igual
   -- =========================================================================
-  -- Con tarjeta a proposito: asi el total esperado no depende de que el
-  -- restaurante de prueba este o no en la lista de descuento por efectivo.
+  -- Con tarjeta a proposito: Rabbit SI tiene el descuento del 10% por pago en
+  -- efectivo, asi el total esperado (1000, sin descuento) no depende de eso.
   v_res := cerrar_cuenta(
     v_mesa_n, v_rest,
     jsonb_build_array(jsonb_build_object('metodo', 'tarjeta', 'monto', 1000)),
