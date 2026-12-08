@@ -217,10 +217,15 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
     pct: descuentoPct
   })
 
-  // mesa_numero viene null si la mesa fue eliminada (cuentas_para_imprimir
-  // hace left join): se cae a "Mesa <mesa_id>" para no romper la lista ni
-  // el ticket.
+  // Las mesas de dueños tienen nombre (Boschetti / Pablo) y es lo que
+  // identifica la cuenta: se usa antes que el numero, igual que en el plano, el
+  // Dashboard y el Resumen. mesa_nombre y mesa_numero vienen null si la mesa
+  // fue eliminada (cuentas_para_imprimir hace left join), y mesa_nombre tambien
+  // falta si el servidor todavia no tiene la version nueva de esa RPC: en los
+  // dos casos se cae al numero, y despues al id, para no romper la lista ni el
+  // ticket.
   function mesaLabelDe(cuenta) {
+    if (cuenta.mesa_nombre) return cuenta.mesa_nombre
     return cuenta.mesa_numero != null ? `Mesa ${cuenta.mesa_numero}` : `Mesa ${cuenta.mesa_id}`
   }
 
@@ -739,6 +744,10 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
           totalLista={cuentaAImprimir.total_lista}
           descuento={cuentaAImprimir.descuento}
           descuentoPct={cuentaAImprimir.descuento_pct}
+          // 'duenos' o 'efectivo', solo para la etiqueta. Si el servidor
+          // todavia no manda la clave queda undefined y el ticket la imprime
+          // como descuento de efectivo, que es como salia hasta ahora.
+          descuentoTipo={cuentaAImprimir.descuento_tipo}
         />
       )}
 
@@ -753,6 +762,9 @@ function PuestoImpresion({ nombreRestaurante, rol }) {
           totalLista={TOTAL_LISTA_TICKET_PRUEBA}
           descuento={ticketPrueba.descuento}
           descuentoPct={ticketPrueba.pct}
+          // El ticket de prueba sigue siendo el del descuento por efectivo: es
+          // el que sirve para medir el ancho del papel.
+          descuentoTipo="efectivo"
         />
       )}
     </div>

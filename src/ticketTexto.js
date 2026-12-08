@@ -161,14 +161,14 @@ function armarLineasFinales(lineas, margenIzq) {
 // la preferencia de esta PC (leerAjustesTicket), con los valores iniciales
 // de arriba como respaldo.
 //
-// totalLista / descuento / descuentoPct son opcionales y vienen de la fila de
-// historial (via cuentas_para_imprimir): si descuento es 0 o no viene -el caso
-// de cualquier venta sin descuento, y de todas las ventas anteriores a esta
-// funcionalidad- el ticket sale EXACTAMENTE igual que antes, sin ninguna linea
-// nueva. `total` es siempre el total COBRADO.
+// totalLista / descuento / descuentoPct / descuentoTipo son opcionales y
+// vienen de la fila de historial (via cuentas_para_imprimir): si descuento es 0
+// o no viene -el caso de cualquier venta sin descuento, y de todas las ventas
+// anteriores a esta funcionalidad- el ticket sale EXACTAMENTE igual que antes,
+// sin ninguna linea nueva. `total` es siempre el total COBRADO.
 export function generarTicketTexto({
   nombreRestaurante, mesaLabel, fecha, detalle, total, metodoPago,
-  totalLista, descuento, descuentoPct
+  totalLista, descuento, descuentoPct, descuentoTipo
 }) {
   const { columnasPapel, columnasTicket, lineasFinales } = leerAjustesTicket()
   // Margen a cada lado del contenido para que quede centrado dentro de
@@ -198,9 +198,12 @@ export function generarTicketTexto({
 
   lineas.push(separador(columnasTicket))
 
-  // Subtotal + descuento, SOLO cuando hubo descuento. El porcentaje de la
-  // etiqueta viene del servidor (descuentoPct); si por lo que sea no llego, la
-  // linea se imprime sin el porcentaje antes que con un numero inventado.
+  // Subtotal + descuento, SOLO cuando hubo descuento. El porcentaje y el TIPO
+  // de descuento vienen del servidor (descuentoPct / descuentoTipo, ver
+  // cuentas_para_imprimir); si por lo que sea no llegaron, la linea se imprime
+  // sin el porcentaje -y como descuento de efectivo, que es el caso de todas
+  // las ventas anteriores a las mesas de dueños- antes que con un numero o una
+  // etiqueta inventados.
   const lista = Number(totalLista)
   const desc = Number(descuento)
   const hayDescuento =
@@ -209,9 +212,10 @@ export function generarTicketTexto({
 
   if (hayDescuento) {
     const pct = Number(descuentoPct)
+    const base = descuentoTipo === 'duenos' ? 'Descuento dueños' : 'Descuento efectivo'
     const etiqueta = (Number.isFinite(pct) && pct > 0)
-      ? `Descuento efectivo ${pct}%`
-      : 'Descuento efectivo'
+      ? `${base} ${pct}%`
+      : base
     lineas.push(filaAlineada('Subtotal', precioSinSimbolo(lista), columnasTicket))
     // En negativo: precioSinSimbolo le saca el "$" a formatearPrecio, que ya
     // pone el signo adelante ("-$1.000" -> "-1.000").

@@ -256,15 +256,17 @@ const MesaExtra = memo(function MesaExtra({ id, numero, estado, x, y, altoTotal,
 // cualquier otra mesa), con tres diferencias:
 //   * muestra el nombre del dueño en vez del numero, con fuente mas chica para
 //     que entre en el ancho del boton;
-//   * no tiene long-press: las cortesias no se eliminan desde la app;
-//   * avisa  cortesia: true  al seleccionarla, para que la pantalla de la mesa
-//     sepa que se registra sin cobrar.
+//   * no tiene long-press: no se eliminan desde la app;
+//   * manda el nombre al seleccionarla, para que la pantalla de la mesa y el
+//     ticket la identifiquen por nombre y no por numero.
+// Si la mesa tiene descuento, y de cuanto, lo decide el servidor: la pantalla
+// de la mesa lo pregunta con la RPC descuento_duenos_pct (ver DetalleMesa.jsx).
 // El nombre sale de mesas.nombre (lo carga el seed); si faltara, cae al numero
 // para no dibujar un boton vacio.
 const MesaCortesia = memo(function MesaCortesia({ id, numero, estado, nombre, x, y, w, h, altoTotal, onSeleccionar }) {
   return (
     <button
-      onClick={() => onSeleccionar({ id, numero, estado, nombre, cortesia: true })}
+      onClick={() => onSeleccionar({ id, numero, estado, nombre })}
       style={{
         ...estiloBotonMesa,
         position: 'absolute',
@@ -283,7 +285,7 @@ const MesaCortesia = memo(function MesaCortesia({ id, numero, estado, nombre, x,
   )
 })
 
-const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast, rol }, ref) {
+const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast }, ref) {
   const [mesas, setMesas] = useState([])
   const [mesaAEliminar, setMesaAEliminar] = useState(null)
 
@@ -310,14 +312,13 @@ const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast
   // valga 1.
   const mesasDelPlano = mesas.filter(m => POSICIONES_RABBIT[m.numero])
 
-  // Las cortesias solo existen para el dueño: si mira el mozo, la lista queda
-  // vacia y no se dibujan en ninguna parte.
-  const mesasCortesia = rol === 'dueno' ? mesas.filter(esMesaDeCortesia) : []
+  // Las ven todos los roles: las cuentas de estas mesas las cobra el mozo
+  // igual que cualquier otra, con su descuento.
+  const mesasCortesia = mesas.filter(esMesaDeCortesia)
 
-  // Las cortesias quedan FUERA de mesasExtras aunque el que mire sea el mozo.
-  // Eso es lo que hace que no se dibujen abajo del plano, que no corran el
-  // alto total y, sobre todo, que no se puedan eliminar: el long-press vive
-  // solo en MesaExtra.
+  // Quedan FUERA de mesasExtras. Eso es lo que hace que no se dibujen abajo
+  // del plano, que no corran el alto total y, sobre todo, que no se puedan
+  // eliminar: el long-press vive solo en MesaExtra.
   const mesasExtras = mesas.filter(m => !POSICIONES_RABBIT[m.numero] && !esMesaDeCortesia(m))
 
   const altoTotal = calcularAltoTotal(mesasExtras.length)
@@ -450,10 +451,9 @@ const MesasRabbit = forwardRef(function MesasRabbit({ onSeleccionarMesa, onToast
           )
         })}
 
-        {/* Mesas de cortesia (consumo de los dueños): en la zona interior,
-            con el nombre en vez del numero. Solo se renderizan si el que mira
-            es el dueño -- para el mozo mesasCortesia esta vacio. No se pueden
-            eliminar. */}
+        {/* Mesas de dueños: en la zona interior, con el nombre en vez del
+            numero. Las ven todos los roles (las cobra el mozo igual que
+            cualquier mesa) y no se pueden eliminar. */}
         {mesasCortesia.map(mesa => {
           const pos = POSICIONES_CORTESIA[mesa.numero]
           return (

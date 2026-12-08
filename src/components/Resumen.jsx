@@ -16,13 +16,6 @@ function Resumen() {
   const claveTurno = calcularTurno().inicio
   const [datos, setDatos] = useState(() => leerCache(restauranteId, 'resumen', claveTurno) ?? null)
 
-  // cortesias: el consumo de los dueños (ver supabase/mesas_cortesia.sql). Va
-  // aparte de todo lo de arriba: no entra en totalGeneral, ni en los totales
-  // por metodo, ni en cantidadMesas, ni en el ticket promedio. Si el servidor
-  // todavia no tiene la version nueva de resumen_turno, la clave no viene y
-  // queda en este vacio: la pantalla se ve exactamente como antes.
-  const CORTESIAS_VACIO = { total: 0, cantidad: 0, cuentas: [] }
-
   const RESUMEN_VACIO = {
     cuentas: [],
     totales: { efectivo: 0, transferencia: 0, tarjeta: 0 },
@@ -31,7 +24,14 @@ function Resumen() {
     cantidadMesas: 0,
     ticketPromedio: 0,
     productoMasVendido: '-',
-    cortesias: CORTESIAS_VACIO
+    // duenos: una linea por mesa de dueños (Boschetti / Pablo) con lo
+    // consumido a precio de lista, el descuento y lo cobrado (ver
+    // supabase/descuento_duenos.sql). Es INFORMATIVO: esos montos ya estan
+    // contados en totalGeneral, en los totales por metodo, en cantidadMesas y
+    // en el ticket promedio. Si el servidor todavia no tiene la version nueva
+    // de resumen_turno la clave no viene, queda en [] y la pantalla se ve
+    // exactamente como antes.
+    duenos: []
   }
 
   async function cargarResumen() {
@@ -63,17 +63,6 @@ function Resumen() {
       fechaHora: new Date(c.fecha).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })
     }))
 
-    // Mismo formato de hora que las cuentas, para el listado de auditoria.
-    const cortesiasRpc = data.cortesias || CORTESIAS_VACIO
-    const cortesias = {
-      total: cortesiasRpc.total || 0,
-      cantidad: cortesiasRpc.cantidad || 0,
-      cuentas: (cortesiasRpc.cuentas || []).map(c => ({
-        ...c,
-        fechaHora: new Date(c.fecha).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })
-      }))
-    }
-
     const nuevosDatos = {
       cuentas,
       totales: data.totales || RESUMEN_VACIO.totales,
@@ -82,7 +71,7 @@ function Resumen() {
       cantidadMesas: data.cantidadMesas || 0,
       ticketPromedio: data.ticketPromedio || 0,
       productoMasVendido: data.productoMasVendido || '-',
-      cortesias
+      duenos: data.duenos || []
     }
     setDatos(nuevosDatos)
     escribirCache(restauranteId, 'resumen', claveTurno, nuevosDatos)
@@ -96,7 +85,7 @@ function Resumen() {
 
   // ?? por si `datos` viene de un cache escrito por una version anterior, que
   // no guardaba esta clave.
-  const cortesias = datos.cortesias ?? CORTESIAS_VACIO
+  const duenos = datos.duenos ?? []
 
   return (
     <div style={{
@@ -174,68 +163,66 @@ function Resumen() {
         </div>
       </div>
 
-      {/* Consumo de dueños: aparte del total del dia y de los metodos de pago,
-          porque no se cobro. El monto es el valor de lista de lo consumido.
-          Solo aparece si hubo consumo en el turno. */}
-      {cortesias.cantidad > 0 && (
+      {/* Consumo de dueños: una linea INFORMATIVA por mesa. Estas ventas SI
+          entran en el total del dia, en los metodos de pago, en "Mesas
+          cerradas" y en el ticket promedio: la seccion existe para ver cuanto
+          consumieron y cuanto se les descontó. Solo aparece si hubo consumo en
+          el turno. */}
+      {duenos.length > 0 && (
         <div style={{
           backgroundColor: '#f4f4f5', border: '1px solid #e0e0e0',
           borderRadius: '12px',
           padding: '16px',
           marginBottom: '20px'
         }}>
-          <div style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'baseline',
-            gap: '10px',
-            marginBottom: '4px'
-          }}>
-            <h3 style={{
-              color: '#666',
-              margin: 0,
-              fontSize: '12px',
-              fontWeight: '700',
-              textTransform: 'uppercase',
-              letterSpacing: '0.06em'
-            }}>Consumo de dueños</h3>
-            <span style={{ fontSize: '20px', fontWeight: 'bold', color: '#666' }}>
-              {formatearPrecio(cortesias.total)}
-            </span>
-          </div>
+          <h3 style={{
+            color: '#666',
+            margin: '0 0 4px 0',
+            fontSize: '12px',
+            fontWeight: '700',
+            textTransform: 'uppercase',
+            letterSpacing: '0.06em'
+          }}>Consumo de dueños</h3>
           <div style={{ fontSize: '12px', color: '#666', marginBottom: '12px' }}>
-            {cortesias.cantidad} {cortesias.cantidad === 1 ? 'consumo' : 'consumos'} · valor
-            de lista, sin cobrar (no entra en el total del día)
+            Ya está contado en el total del día
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {cortesias.cuentas.map((cuenta, i) => (
+            {duenos.map((fila, i) => (
               <div key={i} style={{
                 backgroundColor: '#ffffff', border: '1px solid #e0e0e0',
                 borderRadius: '8px',
-                padding: '10px 14px'
+                padding: '10px 14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '3px'
               }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                  <span style={{ fontSize: '13px' }}>
-                    <span style={{ color: '#666' }}>{cuenta.fechaHora}</span>
-                    {' · '}
-                    <span style={{ fontWeight: 'bold' }}>{cuenta.mesa}</span>
-                  </span>
-                  <span style={{ fontWeight: 'bold', color: '#666' }}>
-                    {formatearPrecio(cuenta.total_lista)}
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'baseline',
+                  gap: '10px'
+                }}>
+                  <span style={{ fontWeight: 'bold' }}>{fila.mesa}</span>
+                  <span style={{ fontSize: '12px', color: '#666' }}>
+                    {fila.cuentas} {Number(fila.cuentas) === 1 ? 'cuenta' : 'cuentas'}
                   </span>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                  {(cuenta.detalle || []).map((item, j) => (
-                    <div key={j} style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      fontSize: '13px',
-                      color: '#555'
-                    }}>
-                      <span>{item.nombre} × {item.cantidad}</span>
-                      <span>{formatearPrecio(item.precio * item.cantidad)}</span>
-                    </div>
-                  ))}
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
+                  <span style={{ color: '#666' }}>Lista</span>
+                  <span>{formatearPrecio(Number(fila.total_lista) || 0)}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
+                  <span style={{ color: '#666' }}>Descuento</span>
+                  <span style={{ color: '#2a9d5c' }}>-{formatearPrecio(Number(fila.descuento) || 0)}</span>
+                </div>
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: '15px',
+                  fontWeight: 'bold'
+                }}>
+                  <span>Cobrado</span>
+                  <span>{formatearPrecio(Number(fila.cobrado) || 0)}</span>
                 </div>
               </div>
             ))}

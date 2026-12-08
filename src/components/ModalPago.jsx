@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { formatearPrecio } from '../formatoMoneda.js'
-import { calcularDescuentoEfectivo } from '../descuentoEfectivo.js'
+import { calcularDescuentoEfectivo, calcularDescuentoDuenos } from '../descuentoEfectivo.js'
 
 // Desglose del descuento por pago 100% en efectivo. Es SOLO informativo: el
 // descuento real lo calcula y lo aplica la RPC cerrar_cuenta del servidor (ver
@@ -43,23 +43,41 @@ function DesgloseDescuento({ titulo, totalLista, descuento, totalCobrado, pct })
 // muestra ningun descuento y el cierre se hace sin descuento, asi nunca se
 // anuncia algo distinto de lo que se va a cobrar.
 //
-// cortesia = true: la mesa es de consumo de los dueños. No hay nada que cobrar,
-// asi que el modal no ofrece metodos de pago ni mixto: solo informa lo
-// consumido y confirma. El metodo "cortesia" con monto 0 es el que espera
-// cerrar_cuenta (que de todas formas lo fuerza del lado del servidor leyendo
-// mesas_cortesia; esto es la interfaz, no la regla).
-function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuentoPct = null, cortesia = false }) {
+// descuentoDuenosPct es el porcentaje de la mesa si es una mesa de dueños
+// (Boschetti / Pablo), tambien leido del servidor (RPC descuento_duenos_pct), y
+// 0 o null en cualquier otra mesa. Cuando aplica:
+//   * el descuento se muestra SIEMPRE, no solo si el pago es en efectivo,
+//     porque no depende del metodo;
+//   * NO se muestra el preview del descuento por efectivo: los dos descuentos
+//     no se acumulan y manda el de dueños (igual que en cerrar_cuenta);
+//   * lo que falta pagar se mide contra el total A COBRAR (el de lista menos el
+//     descuento), que es lo que el servidor va a exigir que sumen los pagos de
+//     un mixto.
+// Los metodos de pago son los normales: estas mesas se cobran.
+function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuentoPct = null, descuentoDuenosPct = null }) {
   const [modo, setModo] = useState(null) // null | 'mixto'
   const [pagos, setPagos] = useState([])
   const [metodoActual, setMetodoActual] = useState('efectivo')
   const [montoActual, setMontoActual] = useState('')
 
+  // Descuento de mesa de dueños: no depende del metodo, asi que se sabe de
+  // entrada. Si el porcentaje no se pudo leer, `aplica` es false y el modal se
+  // comporta como en cualquier mesa.
+  const duenos = calcularDescuentoDuenos({ totalLista: total, pct: descuentoDuenosPct })
+
+  // Lo que hay que cobrar de verdad. En una mesa normal es el total de lista
+  // (el descuento por efectivo lo aplica el servidor recien al confirmar); en
+  // una mesa de dueños ya viene con el descuento aplicado.
+  const totalACobrar = duenos.aplica ? duenos.totalCobrado : total
+
   const totalPagado = pagos.reduce((acc, p) => acc + p.monto, 0)
-  // `falta` se sigue midiendo contra el total de LISTA: el mozo arma los pagos
-  // sobre el precio de lista y el descuento lo aplica el servidor al final.
-  const falta = total - totalPagado
+  // `falta` se mide contra el total A COBRAR, que es contra lo que reconcilia
+  // el mixto del lado del servidor (ver supabase/descuento_duenos.sql).
+  const falta = totalACobrar - totalPagado
 
   // Preview para los botones directos: que pasaria si cobra todo en efectivo.
+  // Solo tiene sentido en una mesa normal: en una de dueños el descuento ya
+  // esta aplicado y no se suma otro.
   const siPagaEfectivo = calcularDescuentoEfectivo({
     totalLista: total,
     metodoPago: [{ metodo: 'efectivo', monto: total }],
@@ -77,7 +95,9 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuen
   })
 
   function pagoDirecto(metodo) {
-    onConfirmar([{ metodo, monto: total }])
+    // El monto informado lo ignora el servidor cuando hay un solo metodo (lo
+    // fija el mismo), pero se manda el que de verdad se cobra.
+    onConfirmar([{ metodo, monto: totalACobrar }])
   }
 
   function agregarPago() {
@@ -126,87 +146,26 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuen
         boxShadow: '0 8px 40px rgba(0,0,0,0.2)'
       }}>
 
-        <h3 style={{ margin: '0 0 8px 0', fontSize: '18px' }}>
-          {cortesia ? 'Consumo de dueños' : 'Cerrar cuenta'}
-        </h3>
+        <h3 style={{ margin: '0 0 8px 0', fontSize: '18px' }}>Cerrar cuenta</h3>
         <div style={{ fontSize: '28px', fontWeight: 'bold', marginBottom: '24px' }}>
-          {cortesia ? 'Consumido: ' : 'Total: '}{formatearPrecio(total)}
+          Total: {formatearPrecio(total)}
         </div>
 
-        {cortesia && (
+        {modo === null && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div style={{
-              backgroundColor: '#f4f4f5',
-              border: '1px solid #e0e0e0',
-              borderRadius: '10px',
-              padding: '12px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '6px'
-            }}>
-              <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#666' }}>
-                CONSUMO DE DUEÑOS: SIN COBRO
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}>
-                <span style={{ color: '#666' }}>Valor de lista</span>
-                <span>{formatearPrecio(total)}</span>
-              </div>
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                fontSize: '16px',
-                fontWeight: 'bold'
-              }}>
-                <span>A cobrar</span>
-                <span>{formatearPrecio(0)}</span>
-              </div>
-            </div>
-            {procesando && (
-              <div style={{ textAlign: 'center', color: '#666', fontSize: '14px', padding: '4px' }}>
-                Procesando...
-              </div>
+            {/* Mesa de dueños: el descuento ya esta decidido, va con cualquier
+                metodo. Por eso se muestra sin condicion y NO se muestra el
+                preview del descuento por efectivo: no se acumulan. */}
+            {duenos.aplica && (
+              <DesgloseDescuento
+                titulo="MESA DE DUEÑOS"
+                totalLista={total}
+                descuento={duenos.descuento}
+                totalCobrado={duenos.totalCobrado}
+                pct={duenos.pct}
+              />
             )}
-            <button
-              onClick={() => onConfirmar([{ metodo: 'cortesia', monto: 0 }])}
-              disabled={procesando}
-              style={{
-                backgroundColor: '#2a9d5c',
-                color: 'white',
-                border: 'none',
-                borderRadius: '10px',
-                padding: '16px',
-                fontSize: '15px',
-                fontWeight: 'bold',
-                cursor: procesando ? 'not-allowed' : 'pointer',
-                opacity: procesando ? 0.6 : 1
-              }}
-            >
-              Confirmar consumo
-            </button>
-            <button
-              onClick={onCancelar}
-              disabled={procesando}
-              style={{
-                backgroundColor: 'transparent',
-                color: '#666',
-                border: 'none',
-                minHeight: '44px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '0 10px',
-                fontSize: '14px',
-                cursor: procesando ? 'not-allowed' : 'pointer'
-              }}
-            >
-              Cancelar
-            </button>
-          </div>
-        )}
-
-        {!cortesia && modo === null && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {siPagaEfectivo.aplica && (
+            {!duenos.aplica && siPagaEfectivo.aplica && (
               <DesgloseDescuento
                 titulo="SI PAGA TODO EN EFECTIVO"
                 totalLista={total}
@@ -279,7 +238,7 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuen
           </div>
         )}
 
-        {!cortesia && modo === 'mixto' && (
+        {modo === 'mixto' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
 
             <div style={{
@@ -409,7 +368,20 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuen
               </div>
             )}
 
-            {falta === 0 && siConfirmaMixto.aplica && (
+            {/* En una mesa de dueños el descuento ya esta aplicado en el
+                "Falta" de arriba (que arranca en el total a cobrar), asi que se
+                muestra el desglose para que quede claro de donde sale ese
+                numero. Y no se evalua el de efectivo: no se acumulan. */}
+            {duenos.aplica && (
+              <DesgloseDescuento
+                titulo="MESA DE DUEÑOS"
+                totalLista={total}
+                descuento={duenos.descuento}
+                totalCobrado={duenos.totalCobrado}
+                pct={duenos.pct}
+              />
+            )}
+            {!duenos.aplica && falta === 0 && siConfirmaMixto.aplica && (
               <DesgloseDescuento
                 titulo="UN SOLO PAGO EN EFECTIVO: LLEVA DESCUENTO"
                 totalLista={total}

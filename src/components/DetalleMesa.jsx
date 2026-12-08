@@ -128,15 +128,16 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
   // se hace sin descuento, asi nunca se le anuncia al mozo un total distinto
   // del que se va a cobrar.
   const [descuentoPct, setDescuentoPct] = useState(null)
-
-  // Mesa de cortesia: el consumo de los dueños (Boschetti / Pablo). Lo avisa
-  // MesasRabbit al seleccionarla (ver POSICIONES_CORTESIA alla). Solo cambia la
-  // INTERFAZ -- el titulo del boton, el modal y el toast --: que la cuenta se
-  // registre sin cobrar lo decide y lo fuerza cerrar_cuenta del lado del
-  // servidor leyendo mesas_cortesia, no este flag (ver
-  // supabase/mesas_cortesia.sql). Cargar y quitar productos funciona igual que
-  // en cualquier otra mesa.
-  const esCortesia = mesa.cortesia === true
+  // Descuento de las mesas de dueños (Boschetti / Pablo): el porcentaje de
+  // ESTA mesa, leido del servidor con la RPC descuento_duenos_pct. 0 en
+  // cualquier mesa normal, null mientras no se pudo leer.
+  //
+  // No se deduce de nada del cliente a proposito: el plano sabe cuales dibuja
+  // en la zona interior, pero quien decide si hay descuento -y de cuanto- es
+  // mesas_cortesia del lado del servidor. Asi la plata nunca depende de un mapa
+  // del frontend, y una mesa que este en la tabla pero no en el mapa igual
+  // muestra su descuento.
+  const [descuentoDuenosPct, setDescuentoDuenosPct] = useState(null)
 
   // Total derivado de pedidos: asi siempre coincide con lo que se ve en la
   // lista. Antes era un useState que seteaba cargarDatos, pero en cada alta
@@ -165,6 +166,26 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
         if (!vivo || error) return
         const pct = Number(data)
         if (Number.isFinite(pct)) setDescuentoPct(pct)
+      })
+    return () => { vivo = false }
+  }, [mesa.id])
+
+  // Porcentaje de descuento de ESTA mesa si es una mesa de dueños. Se pide para
+  // cualquier mesa (la funcion devuelve 0 para las normales): una sola lectura
+  // por mesa abierta, igual que la de arriba, y asi no hace falta preguntarle
+  // al cliente de que tipo es la mesa. Si falla queda en null y no se muestra
+  // ni se aplica ningun descuento (ver soportaDescuento mas abajo).
+  useEffect(() => {
+    let vivo = true
+    supabase
+      .rpc('descuento_duenos_pct', {
+        p_mesa_id: mesa.id,
+        p_restaurante_id: getRestauranteId()
+      })
+      .then(({ data, error }) => {
+        if (!vivo || error) return
+        const pct = Number(data)
+        if (Number.isFinite(pct)) setDescuentoDuenosPct(pct)
       })
     return () => { vivo = false }
   }, [mesa.id])
@@ -445,6 +466,21 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
   quitarProductoRef.current = quitarProducto
   const manejarClickQuitar = useCallback((pedido) => quitarProductoRef.current(pedido), [])
 
+  // Declara que este cliente pudo leer el porcentaje que le corresponde a ESTA
+  // mesa y por lo tanto puede mostrarlo en pantalla. El servidor solo aplica
+  // descuento si esto es true (ver supabase/descuento_duenos.sql), asi que es
+  // la UNICA puerta: lo que el modal muestra tiene que pasar por aca (ver los
+  // dos pct que recibe ModalPago mas abajo) para que no se pueda anunciar un
+  // descuento que el servidor no va a aplicar. Segun descuentoDuenosPct:
+  //   * null  -> no se pudo leer si la mesa tiene descuento de dueños: no se
+  //              muestra nada y se cobra el total de lista.
+  //   * > 0   -> mesa de dueños: el porcentaje se pudo leer y se muestra.
+  //   * 0     -> mesa normal: decide el del descuento por efectivo.
+  const soportaDescuento =
+    descuentoDuenosPct === null ? false
+      : descuentoDuenosPct > 0 ? true
+        : descuentoPct !== null
+
   async function confirmarPago(pagos) {
     // Todo el cierre (historial + descuento de stock + borrado de pedidos +
     // liberar la mesa) lo hace la RPC cerrar_cuenta en UNA transaccion atomica
@@ -470,9 +506,8 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
         // servidor solo descuenta si esto es true, asi un celular con el
         // bundle viejo en cache (que llama sin este parametro y cae en el
         // default false) nunca cobra un total distinto del que mostro.
-        // Se manda true solo si se pudo leer el porcentaje: si quedo en null,
-        // el modal no mostro ningun descuento y entonces tampoco se aplica.
-        p_cliente_soporta_descuento: descuentoPct !== null
+        // Ver soportaDescuento arriba: cubre los dos descuentos.
+        p_cliente_soporta_descuento: soportaDescuento
       })
       errorCierre = error
       resultado = data
@@ -491,22 +526,15 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     // El toast informa los numeros que DEVOLVIO EL SERVIDOR, no los del
     // preview: es la confirmacion de cuanto hay que cobrar de verdad.
     const descuentoAplicado = Number(resultado?.descuento) || 0
-    const mesaLabel = mesa.numero || mesa.nombre
-    // Si fue cortesia lo dice el SERVIDOR (lee mesas_cortesia), no el flag
-    // local: asi el aviso coincide con lo que quedo registrado. El ?? es para
-    // un servidor que todavia no tenga la version nueva de cerrar_cuenta, que
-    // no devuelve esta clave.
-    const fueCortesia = resultado?.cortesia ?? esCortesia
-    if (fueCortesia) {
-      // Nunca "a cobrar": no se cobra nada. Se informa el valor de lista de lo
-      // consumido, que es lo que se registra como consumo de dueños.
-      const quien = mesa.nombre || `Mesa ${mesa.numero}`
-      onToast(`Consumo de ${quien} registrado (${formatearPrecio(Number(resultado?.total_lista) || 0)}, sin cobro)`)
-    } else {
-      onToast(descuentoAplicado > 0
-        ? `Mesa ${mesaLabel} cerrada. A cobrar ${formatearPrecio(resultado.total)} (descuento ${formatearPrecio(descuentoAplicado)})`
-        : `Mesa ${mesaLabel} cerrada correctamente`)
-    }
+    // Las mesas de dueños tienen nombre: se usa antes que el numero, igual que
+    // en el plano y en el ticket.
+    const mesaLabel = mesa.nombre || `Mesa ${mesa.numero}`
+    // El mismo aviso para los dos descuentos: el del 40% de las mesas de dueños
+    // y el 10% por efectivo entran los dos por aca, con los numeros que
+    // devolvio el servidor.
+    onToast(descuentoAplicado > 0
+      ? `${mesaLabel} cerrada. A cobrar ${formatearPrecio(resultado.total)} (descuento ${formatearPrecio(descuentoAplicado)})`
+      : `${mesaLabel} cerrada correctamente`)
     setMostrarModalPago(false)
     onActualizarMesa()
     onVolver()
@@ -716,7 +744,7 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
             cursor: pedidos.length > 0 ? 'pointer' : 'not-allowed'
           }}
         >
-          {esCortesia ? 'Registrar consumo' : 'Cerrar cuenta'}
+          Cerrar cuenta
         </button>
       </div>
 
@@ -724,10 +752,21 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
         <ModalPago
           total={total}
           procesando={cerrando}
-          descuentoPct={descuentoPct}
-          // Con cortesia el modal no ofrece metodos de pago ni mixto: confirma
-          // el consumo sin cobro y manda [{metodo:'cortesia',monto:0}].
-          cortesia={esCortesia}
+          // Los DOS porcentajes pasan por el mismo filtro: si soportaDescuento
+          // es false, el servidor va a cobrar el total de lista, asi que el
+          // modal no puede mostrar ningun descuento. Sin este filtro pasaba
+          // esto: la RPC del descuento de dueños fallaba (descuentoDuenosPct en
+          // null -> soportaDescuento false), pero el descuento por efectivo si
+          // se habia podido leer y el modal igual anunciaba "a cobrar $9.000"
+          // mientras el servidor registraba $10.000.
+          //
+          // En una mesa de dueños (descuentoDuenosPct > 0) esto no cambia nada,
+          // porque ahi soportaDescuento es true; y de todas formas manda
+          // calcularDescuentoDuenos, que no mira descuentoPct.
+          descuentoPct={soportaDescuento ? descuentoPct : null}
+          // En una mesa de dueños el modal muestra el desglose del descuento
+          // con cualquier metodo y mide el mixto contra el total a cobrar.
+          descuentoDuenosPct={soportaDescuento ? descuentoDuenosPct : null}
           onConfirmar={confirmarPago}
           onCancelar={() => setMostrarModalPago(false)}
         />

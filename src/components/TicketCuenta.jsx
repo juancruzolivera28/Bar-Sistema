@@ -51,16 +51,17 @@ function TicketTexto({ texto }) {
   )
 }
 
-// totalLista / descuento / descuentoPct son opcionales: sin descuento (o en
-// una cuenta vieja que no los tiene) generarTicketTexto los ignora y el ticket
-// sale igual que siempre.
+// totalLista / descuento / descuentoPct / descuentoTipo son opcionales: sin
+// descuento (o en una cuenta vieja que no los tiene) generarTicketTexto los
+// ignora y el ticket sale igual que siempre. descuentoTipo solo elige la
+// etiqueta (dueños o efectivo), ver ../ticketTexto.js.
 function TicketCuenta({
   nombreRestaurante, mesaLabel, fecha, detalle, total, metodoPago,
-  totalLista, descuento, descuentoPct
+  totalLista, descuento, descuentoPct, descuentoTipo
 }) {
   const texto = generarTicketTexto({
     nombreRestaurante, mesaLabel, fecha, detalle, total, metodoPago,
-    totalLista, descuento, descuentoPct
+    totalLista, descuento, descuentoPct, descuentoTipo
   })
   return <TicketTexto texto={texto} />
 }
