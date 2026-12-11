@@ -24,6 +24,11 @@ function Resumen() {
     cantidadMesas: 0,
     ticketPromedio: 0,
     productoMasVendido: '-',
+    // promo: la promo horaria del turno (ver supabase/promo_horaria.sql).
+    // INFORMATIVO: el descuento ya esta restado del total del dia. Si el
+    // servidor todavia no devuelve la clave, queda en este vacio y el bloque no
+    // se muestra.
+    promo: { cuentas: 0, base: 0, descuento: 0 },
     // duenos: una linea por mesa de dueños (Boschetti / Pablo) con lo
     // consumido a precio de lista, el descuento y lo cobrado (ver
     // supabase/descuento_duenos.sql). Es INFORMATIVO: esos montos ya estan
@@ -71,6 +76,7 @@ function Resumen() {
       cantidadMesas: data.cantidadMesas || 0,
       ticketPromedio: data.ticketPromedio || 0,
       productoMasVendido: data.productoMasVendido || '-',
+      promo: data.promo || RESUMEN_VACIO.promo,
       duenos: data.duenos || []
     }
     setDatos(nuevosDatos)
@@ -86,6 +92,7 @@ function Resumen() {
   // ?? por si `datos` viene de un cache escrito por una version anterior, que
   // no guardaba esta clave.
   const duenos = datos.duenos ?? []
+  const promo = datos.promo ?? RESUMEN_VACIO.promo
 
   return (
     <div style={{
@@ -162,6 +169,43 @@ function Resumen() {
           ))}
         </div>
       </div>
+
+      {/* Promo horaria: una linea aparte de los descuentos. El descuento ya
+          esta restado del total del dia; esto muestra sobre que base se
+          aplico y cuanto fue. Solo aparece si hubo alguna cuenta con promo. */}
+      {Number(promo.cuentas) > 0 && (
+        <div style={{
+          backgroundColor: '#f4f4f5', border: '1px solid #e0e0e0',
+          borderRadius: '12px',
+          padding: '16px',
+          marginBottom: '20px'
+        }}>
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'baseline',
+            gap: '10px',
+            marginBottom: '4px'
+          }}>
+            <h3 style={{
+              color: '#666',
+              margin: 0,
+              fontSize: '12px',
+              fontWeight: '700',
+              textTransform: 'uppercase',
+              letterSpacing: '0.06em'
+            }}>Promo</h3>
+            <span style={{ fontSize: '20px', fontWeight: 'bold', color: '#2a9d5c' }}>
+              -{formatearPrecio(Number(promo.descuento) || 0)}
+            </span>
+          </div>
+          <div style={{ fontSize: '12px', color: '#666' }}>
+            {promo.cuentas} {Number(promo.cuentas) === 1 ? 'cuenta' : 'cuentas'} ·
+            sobre {formatearPrecio(Number(promo.base) || 0)} de productos en promo ·
+            ya descontado del total del día
+          </div>
+        </div>
+      )}
 
       {/* Consumo de dueños: una linea INFORMATIVA por mesa. Estas ventas SI
           entran en el total del dia, en los metodos de pago, en "Mesas

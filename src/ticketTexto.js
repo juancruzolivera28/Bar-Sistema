@@ -193,7 +193,11 @@ export function generarTicketTexto({
 
   for (const item of detalle || []) {
     const subtotal = (item.precio || 0) * item.cantidad
-    lineas.push(filaProducto(item.cantidad, item.nombre, subtotal, columnasTicket))
+    // Las lineas que entraron en la promo se marcan. Sin acentos ni ñ: el
+    // driver "Generic / Text Only" no tiene garantizado el juego de caracteres
+    // y el resto del texto fijo del ticket tampoco los usa.
+    const nombre = item.en_promo ? `${item.nombre} (promo)` : item.nombre
+    lineas.push(filaProducto(item.cantidad, nombre, subtotal, columnasTicket))
   }
 
   lineas.push(separador(columnasTicket))
@@ -212,7 +216,9 @@ export function generarTicketTexto({
 
   if (hayDescuento) {
     const pct = Number(descuentoPct)
-    const base = descuentoTipo === 'duenos' ? 'Descuento dueños' : 'Descuento efectivo'
+    const base = descuentoTipo === 'duenos' ? 'Descuento dueños'
+      : descuentoTipo === 'promo' ? 'Promo'
+        : 'Descuento efectivo'
     const etiqueta = (Number.isFinite(pct) && pct > 0)
       ? `${base} ${pct}%`
       : base

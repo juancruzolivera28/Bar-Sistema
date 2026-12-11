@@ -1,4 +1,5 @@
-// Descuentos: por pago 100% en efectivo y de las mesas de dueños.
+// Descuentos: por pago 100% en efectivo, de las mesas de dueños y de la promo
+// horaria.
 //
 // ESTE ARCHIVO NO DECIDE NADA SOBRE PLATA. Es un espejo del calculo que hace
 // la RPC cerrar_cuenta (ver supabase/descuento_efectivo.sql y
@@ -78,6 +79,39 @@ export function calcularDescuentoDuenos({ totalLista, pct }) {
     aplica,
     descuento,
     totalCobrado: (Number.isFinite(lista) ? lista : 0) - descuento,
+    pct: aplica ? porcentaje : 0
+  }
+}
+
+// Promo horaria: el porcentaje va SOLO sobre el subtotal de las filas del pedido
+// que la base sello con en_promo (ver supabase/promo_horaria.sql). El resto de
+// la cuenta queda a precio de lista.
+//
+// Espejo exacto de la rama de promo de cerrar_cuenta:
+//     base      = suma de precio * cantidad de las filas con en_promo
+//     descuento = round(base * pct / 100)
+// Quien decide que fila esta en promo es el servidor: aca solo se lee el sello
+// que vino en cada fila del pedido.
+//
+// A diferencia de los otros dos, NO devuelve totalCobrado: el descuento es
+// sobre una parte de la cuenta, asi que el total a cobrar lo calcula el que
+// llama como  total de lista - descuento.
+export function calcularDescuentoPromo({ pedidos, pct }) {
+  const porcentaje = Number(pct)
+  const filas = Array.isArray(pedidos) ? pedidos : []
+
+  const base = filas.reduce((acc, p) => {
+    if (!p?.en_promo) return acc
+    return acc + (Number(p.precio) || 0) * (Number(p.cantidad) || 0)
+  }, 0)
+
+  const aplica = base > 0 && Number.isFinite(porcentaje) && porcentaje > 0
+  const descuento = aplica ? Math.round(base * porcentaje / 100) : 0
+
+  return {
+    aplica,
+    base,
+    descuento,
     pct: aplica ? porcentaje : 0
   }
 }

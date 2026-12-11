@@ -1,13 +1,26 @@
 import { useState } from 'react'
 import { formatearPrecio } from '../formatoMoneda.js'
-import { calcularDescuentoEfectivo, calcularDescuentoDuenos } from '../descuentoEfectivo.js'
+import {
+  calcularDescuentoEfectivo,
+  calcularDescuentoDuenos,
+  calcularDescuentoPromo,
+  esSoloEfectivo
+} from '../descuentoEfectivo.js'
 
 // Desglose del descuento por pago 100% en efectivo. Es SOLO informativo: el
 // descuento real lo calcula y lo aplica la RPC cerrar_cuenta del servidor (ver
 // supabase/descuento_efectivo.sql). Por eso muestra los tres numeros juntos
 // -total de lista, descuento y total a cobrar-: lo que el mozo tiene que
 // cobrar es el ultimo.
-function DesgloseDescuento({ titulo, totalLista, descuento, totalCobrado, pct }) {
+// etiquetaLista y etiquetaDescuento son opcionales: la promo las usa para
+// decir "Subtotal" y "Promo 25% sobre $X" (su descuento va sobre una parte de
+// la cuenta, no sobre el total), los otros dos descuentos usan los textos de
+// siempre.
+function DesgloseDescuento({
+  titulo, totalLista, descuento, totalCobrado, pct,
+  etiquetaLista = 'Total de lista',
+  etiquetaDescuento
+}) {
   const fila = { display: 'flex', justifyContent: 'space-between', fontSize: '14px' }
   return (
     <div style={{
@@ -23,11 +36,11 @@ function DesgloseDescuento({ titulo, totalLista, descuento, totalCobrado, pct })
         {titulo}
       </div>
       <div style={fila}>
-        <span style={{ color: '#666' }}>Total de lista</span>
+        <span style={{ color: '#666' }}>{etiquetaLista}</span>
         <span>{formatearPrecio(totalLista)}</span>
       </div>
       <div style={fila}>
-        <span style={{ color: '#666' }}>Descuento {pct}%</span>
+        <span style={{ color: '#666' }}>{etiquetaDescuento ?? `Descuento ${pct}%`}</span>
         <span style={{ color: '#2a9d5c' }}>-{formatearPrecio(descuento)}</span>
       </div>
       <div style={{ ...fila, fontSize: '16px', fontWeight: 'bold' }}>
@@ -54,7 +67,18 @@ function DesgloseDescuento({ titulo, totalLista, descuento, totalCobrado, pct })
 //     descuento), que es lo que el servidor va a exigir que sumen los pagos de
 //     un mixto.
 // Los metodos de pago son los normales: estas mesas se cobran.
-function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuentoPct = null, descuentoDuenosPct = null }) {
+//
+// promoPct + pedidos son la promo horaria: el porcentaje sale de la RPC
+// promo_pct y la BASE se calcula sumando las filas que el servidor sello con
+// en_promo. Reglas, iguales a las de cerrar_cuenta:
+//   * solo con UN unico pago en efectivo;
+//   * el porcentaje va solo sobre esa base, el resto queda a precio de lista;
+//   * NO se acumula con el 10% de efectivo ni con el 40% de dueños.
+// Prioridad, una sola y en este orden: dueños > promo > efectivo.
+function ModalPago({
+  total, onConfirmar, onCancelar, procesando = false,
+  descuentoPct = null, descuentoDuenosPct = null, promoPct = null, pedidos = []
+}) {
   const [modo, setModo] = useState(null) // null | 'mixto'
   const [pagos, setPagos] = useState([])
   const [metodoActual, setMetodoActual] = useState('efectivo')
@@ -65,19 +89,21 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuen
   // comporta como en cualquier mesa.
   const duenos = calcularDescuentoDuenos({ totalLista: total, pct: descuentoDuenosPct })
 
-  // Lo que hay que cobrar de verdad. En una mesa normal es el total de lista
-  // (el descuento por efectivo lo aplica el servidor recien al confirmar); en
-  // una mesa de dueños ya viene con el descuento aplicado.
+  // Promo horaria: no depende del metodo para EXISTIR (las filas ya estan
+  // selladas), pero solo se cobra con un unico pago en efectivo.
+  const promo = calcularDescuentoPromo({ pedidos, pct: promoPct })
+
+  // Lo que hay que cobrar si el pago NO es un unico efectivo (mixto, tarjeta,
+  // transferencia): ahi no hay promo ni 10%, solo puede haber descuento de
+  // dueños. Es tambien contra lo que reconcilia el mixto del lado del servidor.
   const totalACobrar = duenos.aplica ? duenos.totalCobrado : total
 
   const totalPagado = pagos.reduce((acc, p) => acc + p.monto, 0)
-  // `falta` se mide contra el total A COBRAR, que es contra lo que reconcilia
-  // el mixto del lado del servidor (ver supabase/descuento_duenos.sql).
   const falta = totalACobrar - totalPagado
 
   // Preview para los botones directos: que pasaria si cobra todo en efectivo.
-  // Solo tiene sentido en una mesa normal: en una de dueños el descuento ya
-  // esta aplicado y no se suma otro.
+  // Solo tiene sentido en una mesa normal y sin promo: en una de dueños el
+  // descuento ya esta aplicado, y con promo manda la promo.
   const siPagaEfectivo = calcularDescuentoEfectivo({
     totalLista: total,
     metodoPago: [{ metodo: 'efectivo', monto: total }],
@@ -94,10 +120,20 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuen
     pct: descuentoPct
   })
 
+  // Lo que se cobra con un unico pago de este metodo, siguiendo la MISMA
+  // prioridad que cerrar_cuenta. El monto informado lo ignora el servidor
+  // cuando hay un solo metodo (lo fija el mismo), pero se manda el real.
+  function montoDirecto(metodo) {
+    if (duenos.aplica) return duenos.totalCobrado
+    if (metodo === 'efectivo') {
+      if (promo.aplica) return total - promo.descuento
+      if (siPagaEfectivo.aplica) return siPagaEfectivo.totalCobrado
+    }
+    return total
+  }
+
   function pagoDirecto(metodo) {
-    // El monto informado lo ignora el servidor cuando hay un solo metodo (lo
-    // fija el mismo), pero se manda el que de verdad se cobra.
-    onConfirmar([{ metodo, monto: totalACobrar }])
+    onConfirmar([{ metodo, monto: montoDirecto(metodo) }])
   }
 
   function agregarPago() {
@@ -165,7 +201,22 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuen
                 pct={duenos.pct}
               />
             )}
-            {!duenos.aplica && siPagaEfectivo.aplica && (
+            {/* Con filas en promo, el cartel de efectivo muestra la PROMO: el
+                25% sobre el subtotal de esas filas, y el resto a precio de
+                lista. No se suma el 10%. */}
+            {!duenos.aplica && promo.aplica && (
+              <DesgloseDescuento
+                titulo="SI PAGA TODO EN EFECTIVO"
+                etiquetaLista="Subtotal"
+                etiquetaDescuento={`Promo ${promo.pct}% sobre ${formatearPrecio(promo.base)}`}
+                totalLista={total}
+                descuento={promo.descuento}
+                totalCobrado={total - promo.descuento}
+                pct={promo.pct}
+              />
+            )}
+            {/* Sin promo, el 10% de siempre. */}
+            {!duenos.aplica && !promo.aplica && siPagaEfectivo.aplica && (
               <DesgloseDescuento
                 titulo="SI PAGA TODO EN EFECTIVO"
                 totalLista={total}
@@ -381,7 +432,21 @@ function ModalPago({ total, onConfirmar, onCancelar, procesando = false, descuen
                 pct={duenos.pct}
               />
             )}
-            {!duenos.aplica && falta === 0 && siConfirmaMixto.aplica && (
+            {/* Si lo que armo el mozo termina siendo UN unico pago en efectivo,
+                el servidor lo trata como tal: ahi la promo SI aplica, y le gana
+                al 10%. Misma prioridad que arriba. */}
+            {!duenos.aplica && falta === 0 && esSoloEfectivo(pagos) && promo.aplica && (
+              <DesgloseDescuento
+                titulo="UN SOLO PAGO EN EFECTIVO: LLEVA LA PROMO"
+                etiquetaLista="Subtotal"
+                etiquetaDescuento={`Promo ${promo.pct}% sobre ${formatearPrecio(promo.base)}`}
+                totalLista={total}
+                descuento={promo.descuento}
+                totalCobrado={total - promo.descuento}
+                pct={promo.pct}
+              />
+            )}
+            {!duenos.aplica && !promo.aplica && falta === 0 && siConfirmaMixto.aplica && (
               <DesgloseDescuento
                 titulo="UN SOLO PAGO EN EFECTIVO: LLEVA DESCUENTO"
                 totalLista={total}

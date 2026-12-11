@@ -157,6 +157,10 @@ const FilaDia = memo(function FilaDia({ dia }) {
 
   const cuentas = Number(dia.cuentas) || 0
   const descuentos = Number(dia.descuentos) || 0
+  // Parte de `descuentos` que fue de la promo horaria. Si el servidor todavia
+  // no tiene la version de ventas_por_dia con esta clave, queda en 0 y no se
+  // dibuja nada.
+  const descuentoPromo = Number(dia.descuento_promo) || 0
 
   return (
     <div style={{
@@ -182,6 +186,7 @@ const FilaDia = memo(function FilaDia({ dia }) {
       <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>
         {cuentas} {cuentas === 1 ? 'cuenta' : 'cuentas'}
         {descuentos > 0 && ` · ${formatearPrecio(descuentos)} en descuentos`}
+        {descuentoPromo > 0 && ` · ${formatearPrecio(descuentoPromo)} de promo`}
       </div>
 
       {metodos.length > 0 && (

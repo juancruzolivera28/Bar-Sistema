@@ -1,5 +1,8 @@
 import { useState, useEffect, useMemo, useRef, useCallback, memo } from 'react'
-import { getAll, getByIndex, agregar, actualizar, eliminar, getRestauranteId } from '../db/database.js'
+// agregar y eliminar ya no se importan: las dos escrituras de 'pedidos' pasan
+// por las RPC pedido_agregar / pedido_quitar (ver supabase/promo_horaria.sql).
+// actualizar queda solo para marcar la mesa ocupada / libre.
+import { getAll, getByIndex, actualizar, getRestauranteId } from '../db/database.js'
 import { formatearPrecio } from '../formatoMoneda.js'
 import { supabase } from '../db/supabaseClient.js'
 import ModalPago from './ModalPago.jsx'
@@ -9,6 +12,74 @@ import { iniciarSyncMesa } from '../sync.js'
 // string temporal (ver agregarProducto) hasta que cargarPedidos() la reemplaza
 // por la fila real. No se puede mandar ese id a Supabase.
 const esOptimista = (id) => typeof id === 'string' && id.startsWith('optimista-')
+
+// --- Helpers del update optimista del alta -----------------------------------
+// Desde la promo horaria, el cliente NO sabe a que renglon va a caer la unidad
+// que suma: eso lo decide el servidor, porque depende del sello en_promo (ver
+// supabase/promo_horaria.sql). Asi que el alta marca la pantalla de una de dos
+// formas -le suma la unidad al unico renglon real del producto, o agrega un
+// renglon provisional- y cuando vuelve la fila real se acomoda.
+//
+// El total del footer no se ve afectado por cual de los dos renglones sea:
+// es precio de lista por cantidad, y el descuento lo aplica el servidor al
+// cerrar.
+
+// Deshace la marca optimista: saca el renglon provisional, o le baja la unidad
+// al renglon que se habia sumado.
+function deshacerMarcaOptimista(filas, idSumado, idProvisional) {
+  const sin = idProvisional
+    ? filas.filter(p => p.id !== idProvisional)
+    : filas.map(p => p.id === idSumado ? { ...p, cantidad: p.cantidad - 1 } : p)
+  return sin.filter(p => p.cantidad > 0)
+}
+
+// Deshace la marca optimista y deja la fila que devolvio el servidor con su
+// cantidad y su sello reales, creando el renglon si todavia no estaba. Si el
+// servidor eligio un renglon distinto del que se habia sumado (porque cambio el
+// sello de promo desde el pedido anterior), esto lo corrige.
+function acomodarFilaReal(filas, fila, producto, idSumado, idProvisional) {
+  const sin = deshacerMarcaOptimista(filas, idSumado, idProvisional)
+  if (sin.some(p => p.id === fila.id)) {
+    return sin.map(p => p.id === fila.id
+      ? { ...p, cantidad: Number(fila.cantidad) || 0, en_promo: fila.en_promo === true }
+      : p)
+  }
+  return [...sin, {
+    ...fila,
+    en_promo: fila.en_promo === true,
+    nombre: producto.nombre,
+    precio: producto.precio
+  }]
+}
+
+// Como se nombra cada descuento en el toast de cierre. El tipo lo devuelve
+// cerrar_cuenta (descuento_tipo); si viniera algo desconocido se cae a
+// "descuento" en vez de inventar una etiqueta.
+const ETIQUETA_DESCUENTO = {
+  duenos: 'dueños',
+  promo: 'promo',
+  efectivo: 'efectivo'
+}
+
+// Unica puerta entre "lo que el modal muestra" y "lo que el servidor cobra":
+// declara que este cliente pudo leer el porcentaje que le corresponde a ESTA
+// mesa y por lo tanto puede mostrarlo. El servidor solo descuenta si esto es
+// true (ver supabase/promo_horaria.sql), asi que nunca se anuncia un descuento
+// que no se va a aplicar. En orden, igual que la cadena del servidor:
+//   * no se pudo leer si la mesa es de dueños -> no se muestra nada;
+//   * mesa de dueños -> gana el 40% y ya lo tenemos;
+//   * mesa normal CON filas en promo -> hace falta el pct de la promo; si vino
+//     en 0 (promo apagada) el servidor cae al 10%, asi que hace falta ese;
+//   * mesa normal sin filas en promo -> solo importa el 10%.
+function puedeMostrarDescuento({ duenosPct, promoPct, efectivoPct, hayPromo }) {
+  if (duenosPct === null) return false
+  if (duenosPct > 0) return true
+  if (hayPromo) {
+    if (promoPct === null) return false
+    if (promoPct > 0) return true
+  }
+  return efectivoPct !== null
+}
 
 // Extraidos a nivel de modulo (no dentro de DetalleMesa) y envueltos en memo
 // para que no se vuelvan a crear ni a re-renderizar en cada render de
@@ -57,6 +128,24 @@ const FilaPedido = memo(function FilaPedido({ pedido, onQuitar }) {
         <div style={{ fontWeight: 'bold' }}>{pedido.nombre}</div>
         <div style={{ fontSize: '13px', color: '#666' }}>
           {formatearPrecio(pedido.precio)} × {pedido.cantidad}
+          {/* Sello que puso la base al tomar el pedido (ver
+              supabase/promo_horaria.sql). Un mismo producto puede tener dos
+              renglones, uno con promo y uno sin, segun a que hora se pidio
+              cada unidad. Sin animacion. */}
+          {pedido.en_promo && (
+            <span style={{
+              marginLeft: '6px',
+              backgroundColor: '#e6f4ea',
+              border: '1px solid #bfe3cb',
+              borderRadius: '6px',
+              padding: '1px 6px',
+              fontSize: '11px',
+              fontWeight: 'bold',
+              color: '#2a9d5c'
+            }}>
+              promo
+            </span>
+          )}
         </div>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -138,6 +227,14 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
   // del frontend, y una mesa que este en la tabla pero no en el mapa igual
   // muestra su descuento.
   const [descuentoDuenosPct, setDescuentoDuenosPct] = useState(null)
+  // Porcentaje de la promo horaria de este restaurante (25%), leido del
+  // servidor con la RPC promo_pct. 0 si no hay promo o esta apagada, null
+  // mientras no se pudo leer.
+  //
+  // El cliente NO necesita las horas: cada fila del pedido ya viene con el
+  // sello en_promo que puso la base. Con el porcentaje le alcanza para mostrar
+  // el desglose.
+  const [promoPct, setPromoPct] = useState(null)
 
   // Total derivado de pedidos: asi siempre coincide con lo que se ve en la
   // lista. Antes era un useState que seteaba cargarDatos, pero en cada alta
@@ -190,6 +287,21 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     return () => { vivo = false }
   }, [mesa.id])
 
+  // Porcentaje de la promo horaria. Una sola lectura por mesa abierta, igual
+  // que las dos de arriba. Si falla queda en null y no se muestra ni se aplica
+  // ningun descuento (ver soportaDescuento mas abajo).
+  useEffect(() => {
+    let vivo = true
+    supabase
+      .rpc('promo_pct', { p_restaurante_id: getRestauranteId() })
+      .then(({ data, error }) => {
+        if (!vivo || error) return
+        const pct = Number(data)
+        if (Number.isFinite(pct)) setPromoPct(pct)
+      })
+    return () => { vivo = false }
+  }, [mesa.id])
+
   // Catalogo de productos: no cambia durante el armado del pedido, asi que se
   // trae una sola vez (cargarPedidos lo dispara la primera vez, ver abajo) y no
   // se repite en cada alta ni en cada refresco.
@@ -232,16 +344,37 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     return resultado
   }
 
-  // Relee los pedidos de la mesa desde la base y devuelve las filas REALES de
-  // un producto. Es la unica fuente de verdad para decidir INSERT vs UPDATE: el
-  // estado local puede estar viejo, o tener una fila optimista cuya fila real ya
-  // existe en la base. getByIndex lanza si falla (ver manejarError en
-  // db/database.js), asi un error de red nunca se confunde con "no hay fila" y
-  // termina insertando una segunda.
-  async function filasDelProducto(productoId) {
-    const pedidosMesa = await getByIndex('pedidos', 'mesa_id', mesa.id)
-    if (!Array.isArray(pedidosMesa)) return []
-    return pedidosMesa.filter(p => p.producto_id === productoId)
+  // Recarga sin romper: cargarPedidos lanza si falla la lectura (getByIndex
+  // lanza, ver manejarError en db/database.js). En los caminos de error no
+  // queremos que eso quede como una promesa rechazada sin dueño.
+  function recargarPedidos() {
+    cargarPedidos().catch(() => {})
+  }
+
+  // Las DOS escrituras de pedidos pasan por RPC. El servidor decide el sello de
+  // promo (con su reloj) y a que fila va la unidad, en un solo statement
+  // atomico; antes eso lo decidia el cliente releyendo, y no habia forma de que
+  // acertara la hora. Ver supabase/promo_horaria.sql.
+  //
+  // supabase.rpc no lanza: devuelve { data, error }. Se lanza a mano para que
+  // el catch de agregarProducto / quitarProducto funcione igual que antes.
+  async function rpcPedidoAgregar(productoId) {
+    const { data, error } = await supabase.rpc('pedido_agregar', {
+      p_mesa_id: mesa.id,
+      p_producto_id: productoId,
+      p_restaurante_id: getRestauranteId()
+    })
+    if (error) throw error
+    return data
+  }
+
+  async function rpcPedidoQuitar(pedidoId) {
+    const { data, error } = await supabase.rpc('pedido_quitar', {
+      p_pedido_id: pedidoId,
+      p_restaurante_id: getRestauranteId()
+    })
+    if (error) throw error
+    return data
   }
 
   async function agregarProducto(producto) {
@@ -256,60 +389,45 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     // el real del servidor.
     const estadoMesaPrevio = estadoMesa
 
-    setPedidos(prev => {
-      const yaEsta = prev.find(p => p.producto_id === producto.id)
-      if (yaEsta) {
-        return prev.map(p =>
-          p.producto_id === producto.id
-            ? { ...p, cantidad: p.cantidad + 1 }
-            : p
-        )
-      }
-      return [
-        ...prev,
-        {
-          // id temporal: cargarPedidos() lo reemplaza por la fila real.
-          id: `optimista-${producto.id}-${Date.now()}`,
-          mesa_id: mesa.id,
-          producto_id: producto.id,
-          cantidad: 1,
-          nombre: producto.nombre,
-          precio: producto.precio
-        }
-      ]
-    })
-    if (estadoMesa !== 'ocupada') setEstadoMesa('ocupada')
+    // A que renglon se le suma la unidad MIENTRAS el servidor contesta. Se
+    // decide con el estado de este render:
+    //   * un unico renglon real del producto -> se le suma ahi (el caso comun);
+    //   * dos renglones (uno en promo y uno sin) o ninguno -> renglon
+    //     provisional, porque el cliente no puede saber en cual va a caer.
+    const filasReales = pedidos.filter(p => p.producto_id === producto.id && !esOptimista(p.id))
+    const idSumado = filasReales.length === 1 ? filasReales[0].id : null
+    const idProvisional = idSumado ? null : `optimista-${producto.id}-${Date.now()}`
 
-    try {
-      // INSERT vs UPDATE se decide DENTRO de la cola de este producto y
-      // releyendo la base, no con el estado local: antes, dos toques rapidos
-      // llegaban los dos con `pedidos` viejo (o con la fila todavia optimista),
-      // los dos insertaban, y la mesa quedaba con dos filas del mismo producto
-      // o con el doble de cantidad.
-      await enColaDeProducto(producto.id, async () => {
-        const filas = await filasDelProducto(producto.id)
-        // Si por el bug anterior quedaron varias filas del mismo producto en la
-        // mesa, usamos la primera y NO insertamos otra.
-        const existente = filas[0]
-        if (existente) {
-          // Payload explicito con solo columnas reales de 'pedidos' (nombre y
-          // precio son campos que agregamos en el cliente, no columnas).
-          await actualizar('pedidos', {
-            id: existente.id,
-            mesa_id: existente.mesa_id,
-            producto_id: existente.producto_id,
-            cantidad: (Number(existente.cantidad) || 0) + 1,
-            timestamp: Date.now()
-          })
-        } else {
-          await agregar('pedidos', {
+    setPedidos(prev => idSumado
+      ? prev.map(p => p.id === idSumado ? { ...p, cantidad: p.cantidad + 1 } : p)
+      : [
+          ...prev,
+          {
+            // id temporal: la fila real de la RPC lo reemplaza.
+            id: idProvisional,
             mesa_id: mesa.id,
             producto_id: producto.id,
             cantidad: 1,
-            timestamp: Date.now()
-          })
-        }
-      })
+            // Provisional: el sello real lo pone el servidor.
+            en_promo: false,
+            nombre: producto.nombre,
+            precio: producto.precio
+          }
+        ]
+    )
+    if (estadoMesa !== 'ocupada') setEstadoMesa('ocupada')
+
+    try {
+      // El servidor decide el sello de promo y la fila, en un solo statement
+      // atomico con "on conflict do update" sobre el indice unico
+      // (mesa_id, producto_id, en_promo). La cola por producto se queda solo
+      // como comodidad de la interfaz -- para que el revert optimista sea
+      // predecible--: la correccion del doble conteo ya no depende de ella.
+      const fila = await enColaDeProducto(producto.id, () => rpcPedidoAgregar(producto.id))
+
+      // Manda la fila real: se deshace la marca optimista y la cantidad queda
+      // en el renglon que eligio el servidor.
+      setPedidos(prev => acomodarFilaReal(prev, fila, producto, idSumado, idProvisional))
 
       // Solo tocamos 'mesas' si de verdad venia sin ocupar (primer producto de
       // la sesion). estadoMesaPrevio es el valor de antes del setEstadoMesa.
@@ -326,16 +444,16 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
       onActualizarMesa()
       cargarPedidos()
     } catch {
-      // Revert puntual: deshacemos solo ESTE +1 en vez de restaurar la foto de
-      // `pedidos` del momento del click. Con la cola, cuando una escritura
-      // falla ya puede haber otros toques aplicados en pantalla, y pisar todo
-      // con la foto vieja borraria tambien los que si se guardaron.
-      setPedidos(prev => prev
-        .map(p => p.producto_id === producto.id ? { ...p, cantidad: p.cantidad - 1 } : p)
-        .filter(p => p.cantidad > 0)
-      )
+      // Revert puntual: deshacemos solo ESTA marca, no una foto entera de
+      // `pedidos`. Cuando una escritura falla ya puede haber otros toques
+      // aplicados en pantalla, y pisar todo con la foto vieja borraria tambien
+      // los que si se guardaron.
+      setPedidos(prev => deshacerMarcaOptimista(prev, idSumado, idProvisional))
       setEstadoMesa(estadoMesaPrevio)
       onToast(`No se pudo agregar "${producto.nombre}". La acción no se guardó.`, 'error')
+      // Y se relee: si el error fue porque otro dispositivo cambio las filas,
+      // la pantalla queda igual a la base.
+      recargarPedidos()
     }
   }
 
@@ -388,31 +506,25 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     )
 
     try {
-      // Misma cola y misma relectura que agregarProducto: un "-" nunca decide
-      // con una cantidad vieja ni se cruza con un "+" del mismo producto que
-      // todavia estaba escribiendo.
-      await enColaDeProducto(pedido.producto_id, async () => {
-        const filas = await filasDelProducto(pedido.producto_id)
-        // Si quedaron varias filas del mismo producto, operamos sobre la primera.
-        const fila = filas[0]
-        // Ya no esta en la base (otro dispositivo la quito): nada que hacer.
-        if (!fila) return
-        const cantidadReal = Number(fila.cantidad) || 0
-        if (cantidadReal > 1) {
-          await actualizar('pedidos', {
-            id: fila.id,
-            mesa_id: fila.mesa_id,
-            producto_id: fila.producto_id,
-            cantidad: cantidadReal - 1,
-            timestamp: Date.now()
-          })
-        } else {
-          await eliminar('pedidos', fila.id)
-        }
-      })
+      // Se manda el id de ESTA fila, la del renglon que toco el mozo. Cuando un
+      // producto tiene dos renglones (uno en promo y uno sin), el que sabe cual
+      // se devolvio es el mozo: no hay ninguna regla automatica adivinando.
+      // El servidor bloquea la fila antes de decidir si baja o borra, asi que
+      // dos "-" simultaneos no la pueden dejar en 0 sin borrar.
+      const res = await enColaDeProducto(pedido.producto_id, () => rpcPedidoQuitar(pedido.id))
+
+      // La respuesta manda: o la fila se borro, o quedo con esta cantidad.
+      setPedidos(prev => res?.borrada
+        ? prev.filter(p => p.id !== pedido.id)
+        : prev
+            .map(p => p.id === pedido.id ? { ...p, cantidad: Number(res?.cantidad) || 0 } : p)
+            .filter(p => p.cantidad > 0)
+      )
       cargarPedidos()
     } catch {
-      // Revert puntual (devolvemos este -1), por lo mismo que en agregarProducto.
+      // Revert puntual (devolvemos este -1), por lo mismo que en agregarProducto,
+      // y recarga: el error tipico aca es "Pedido no encontrado" porque otro
+      // celular ya lo quito, y en ese caso la base es la que tiene razon.
       setPedidos(prev => {
         if (prev.some(p => p.id === pedido.id)) {
           return prev.map(p => p.id === pedido.id ? { ...p, cantidad: p.cantidad + 1 } : p)
@@ -420,6 +532,7 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
         return [...prev, { ...pedido, cantidad: 1 }]
       })
       onToast(`No se pudo quitar "${pedido.nombre}". La acción no se guardó.`, 'error')
+      recargarPedidos()
       // Importante: si el quitar fallo, no se intenta liberar la mesa.
       return
     }
@@ -466,20 +579,19 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
   quitarProductoRef.current = quitarProducto
   const manejarClickQuitar = useCallback((pedido) => quitarProductoRef.current(pedido), [])
 
-  // Declara que este cliente pudo leer el porcentaje que le corresponde a ESTA
-  // mesa y por lo tanto puede mostrarlo en pantalla. El servidor solo aplica
-  // descuento si esto es true (ver supabase/descuento_duenos.sql), asi que es
-  // la UNICA puerta: lo que el modal muestra tiene que pasar por aca (ver los
-  // dos pct que recibe ModalPago mas abajo) para que no se pueda anunciar un
-  // descuento que el servidor no va a aplicar. Segun descuentoDuenosPct:
-  //   * null  -> no se pudo leer si la mesa tiene descuento de dueños: no se
-  //              muestra nada y se cobra el total de lista.
-  //   * > 0   -> mesa de dueños: el porcentaje se pudo leer y se muestra.
-  //   * 0     -> mesa normal: decide el del descuento por efectivo.
-  const soportaDescuento =
-    descuentoDuenosPct === null ? false
-      : descuentoDuenosPct > 0 ? true
-        : descuentoPct !== null
+  // Hay al menos una fila del pedido sellada en promo por el servidor. Es lo
+  // que decide si la promo puede aplicar: el cliente no mira la hora.
+  const hayPromo = pedidos.some(p => p.en_promo === true)
+
+  // La UNICA puerta entre lo que el modal muestra y lo que el servidor cobra
+  // (ver puedeMostrarDescuento arriba). Los TRES porcentajes que recibe
+  // ModalPago pasan por aca.
+  const soportaDescuento = puedeMostrarDescuento({
+    duenosPct: descuentoDuenosPct,
+    promoPct,
+    efectivoPct: descuentoPct,
+    hayPromo
+  })
 
   async function confirmarPago(pagos) {
     // Todo el cierre (historial + descuento de stock + borrado de pedidos +
@@ -529,11 +641,16 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
     // Las mesas de dueños tienen nombre: se usa antes que el numero, igual que
     // en el plano y en el ticket.
     const mesaLabel = mesa.nombre || `Mesa ${mesa.numero}`
-    // El mismo aviso para los dos descuentos: el del 40% de las mesas de dueños
-    // y el 10% por efectivo entran los dos por aca, con los numeros que
-    // devolvio el servidor.
+    // El aviso dice QUE descuento se aplico, no solo cuanto: los tres (40% de
+    // dueños, 25% de promo, 10% de efectivo) entran por aca con el tipo, el
+    // porcentaje y el monto que devolvio el SERVIDOR.
+    const pctAplicado = Number(resultado?.descuento_pct) || 0
+    const etiquetaTipo = ETIQUETA_DESCUENTO[resultado?.descuento_tipo] || 'descuento'
+    const detalleDescuento = pctAplicado > 0
+      ? `${etiquetaTipo} ${pctAplicado}%: -${formatearPrecio(descuentoAplicado)}`
+      : `${etiquetaTipo}: -${formatearPrecio(descuentoAplicado)}`
     onToast(descuentoAplicado > 0
-      ? `${mesaLabel} cerrada. A cobrar ${formatearPrecio(resultado.total)} (descuento ${formatearPrecio(descuentoAplicado)})`
+      ? `${mesaLabel} cerrada. A cobrar ${formatearPrecio(resultado.total)} (${detalleDescuento})`
       : `${mesaLabel} cerrada correctamente`)
     setMostrarModalPago(false)
     onActualizarMesa()
@@ -767,6 +884,10 @@ function DetalleMesa({ mesa, onVolver, onActualizarMesa, onToast, refrescar }) {
           // En una mesa de dueños el modal muestra el desglose del descuento
           // con cualquier metodo y mide el mixto contra el total a cobrar.
           descuentoDuenosPct={soportaDescuento ? descuentoDuenosPct : null}
+          // La promo necesita el porcentaje Y las filas: el descuento va solo
+          // sobre el subtotal de las que el servidor sello en promo.
+          promoPct={soportaDescuento ? promoPct : null}
+          pedidos={pedidos}
           onConfirmar={confirmarPago}
           onCancelar={() => setMostrarModalPago(false)}
         />
